@@ -17,7 +17,17 @@ export class AppUpdates {
   private timer: ReturnType<typeof setTimeout> | null = null
   private verifiedFile: { path: string; info: WindowsInfo['files'][number] } | null = null
 
-  constructor(private readonly fetcher: typeof fetch, private readonly proxy: () => NetworkProxy, private readonly version: string, private readonly publish: (state: AppUpdateState) => void) {}
+  private readonly fetcher: typeof fetch
+  private readonly proxy: () => NetworkProxy
+  private readonly version: string
+  private readonly publish: (state: AppUpdateState) => void
+
+  constructor(fetcher: typeof fetch, proxy: () => NetworkProxy, version: string, publish: (state: AppUpdateState) => void) {
+    this.fetcher = fetcher
+    this.proxy = proxy
+    this.version = version
+    this.publish = publish
+  }
 
   start() {
     try {
@@ -72,7 +82,10 @@ export class AppUpdates {
   }
 
   async check() {
-    if (this.sparkle) { this.sparkle.check(); return }
+    if (this.sparkle) {
+      this.update({ status: this.sparkle.check() ? 'idle' : 'error' })
+      return
+    }
     if (['checking', 'downloading', 'ready', 'installing'].includes(this.state.status)) return
     this.update({ status: 'checking', version: null, progress: null })
     try {
