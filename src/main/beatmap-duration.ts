@@ -1,6 +1,6 @@
 /** Estimate playable end from official .osu objects, not audio-file length. */
 export function beatmapDuration(text: string, expectedId: number): number | null {
-  if (text.length > 2_000_000 || !/^osu file format v\d+/.test(text)) return null
+  if (text.length > 2_000_000 || !/^\uFEFF?osu file format v\d+/.test(text)) return null
   const sections = new Map<string, string[]>()
   let section = ''
   for (const raw of text.split(/\r?\n/)) {
