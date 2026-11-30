@@ -5,9 +5,23 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { AppUpdates } from '../src/main/app-updates.ts'
 import { decodeUpdatePublicKey, parseWindowsUpdate, publicRelease, windowsUpdate } from '../src/main/update-feed.ts'
 
 const { writeUpdateAssets } = createRequire(import.meta.url)('../scripts/update-assets.cjs')
+
+test('a declined Sparkle check reports failure and a successful retry clears it', async () => {
+  const states: string[] = []
+  const updates = new AppUpdates(() => assert.fail('Unexpected update request'), () => ({ mode: 'direct' }), '0.9.1', state => states.push(state.status))
+  let ready = false
+  updates['sparkle'] = { start() {}, check: () => ready }
+  await updates.check()
+  assert.equal(updates.state.status, 'error')
+  ready = true
+  await updates.check()
+  assert.equal(updates.state.status, 'idle')
+  assert.deepEqual(states, ['error', 'idle'])
+})
 
 test('only newer stable GitHub releases are reported for manual download', async () => {
   const reply = (tag_name: string, prerelease = false): typeof fetch => async (_input, options) => {

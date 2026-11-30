@@ -45,9 +45,34 @@ const replyPatterns = {
   mode: /^Team mode: (.+), Win condition: (.+)$/,
   mods: /^Active mods: (.*)$/,
   count: /^Players: (\d+)$/,
-  slot: /^Slot\s+(\d+)\s+(.+?)\s+https:\/\/osu\.ppy\.sh\/(?:u|users)\/(\d+)\s+(.+?)(?:\s+\[([^\]]+)\])?$/
+  slot: /^Slot\s+(\d+)\s+(.+?)\s+https:\/\/osu\.ppy\.sh\/(?:u|users)\/(\d+)\s+(.+)$/
 }
 const settingsFields = [replyPatterns.map, replyPatterns.mode, replyPatterns.mods, replyPatterns.count, replyPatterns.slot]
+
+// Bancho prints individual mods by their long names in settings replies.
+const slotModNames = new Set([
+  'none', 'nofail', 'easy', 'touchdevice', 'hidden', 'hardrock', 'suddendeath',
+  'doubletime', 'relax', 'halftime', 'nightcore', 'flashlight', 'autoplay', 'spunout',
+  'relax2', 'autopilot', 'perfect', 'fadein', 'random', 'cinema', 'target', 'keycoop',
+  'key1', 'key2', 'key3', 'key4', 'key5', 'key6', 'key7', 'key8', 'key9', 'scorev2', 'mirror'
+])
+
+function slotIdentity(label: string): Pick<PlayerSlot, 'username' | 'team' | 'host'> {
+  const name = label.trim()
+  const suffix = /\s+\[([^[\]]+)\]$/.exec(name)
+  const flags = suffix?.[1].trim().toLowerCase().split(/\s*\/\s*/) ?? []
+  if (suffix && flags.every(flag =>
+    flag === 'host' || flag === 'team red' || flag === 'team blue' ||
+    flag.split(/[,\s]+/).every(mod => slotModNames.has(mod))
+  )) {
+    return {
+      username: redact(name.slice(0, suffix.index)),
+      team: flags.includes('team red') ? 'red' : flags.includes('team blue') ? 'blue' : null,
+      host: flags.includes('host')
+    }
+  }
+  return { username: redact(name), team: null, host: false }
+}
 
 /** A bounded, query-scoped snapshot. No inferred mods, player membership or UID. */
 export class SettingsCollector {
@@ -113,7 +138,7 @@ export class SettingsCollector {
     if (slot) {
       const n = Number(slot[1]), osuId = Number(slot[3])
       if (n < 1 || n > 16 || !Number.isSafeInteger(osuId) || osuId < 1 || this.result.slots.some(s => s.slot === n || s.osuId === osuId)) this.malformed = true
-      else this.result.slots.push({ slot: n, osuId, username: redact(slot[4].trim()), status: redact(slot[2].trim()), team: /Team Red/i.test(slot[5] || '') ? 'red' : /Team Blue/i.test(slot[5] || '') ? 'blue' : null, host: /\bHost\b/.test(slot[5] || '') })
+      else this.result.slots.push({ slot: n, osuId, status: redact(slot[2].trim()), ...slotIdentity(slot[4]) })
     } else if (body.startsWith('Slot ')) this.malformed = true
     if (!map && !mode && !mods && !count && !slot) this.malformed = true
     return this.count !== null && this.result.slots.length === this.count
