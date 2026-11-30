@@ -1,5 +1,7 @@
 # GitHub Release CI
 
+2026-12-01 v0.9.2 修正記錄中心的私訊操作範圍、房間名單、譜面時間估算與 macOS 手動更新提示。見 [更新說明](releases/v0.9.2.md)。
+
 2026-11-24 v0.9.1：加入 GitHub 正式版更新入口、macOS Sparkle 與 Windows 安裝版更新支援。見 [更新說明](releases/v0.9.1.md)。
 
 2026-11-21 v0.9.0：OCLR IRC 的首個正式版，新增 SOCKS5／HTTP CONNECT 網路代理。見 [更新說明](releases/v0.9.0.md)。
