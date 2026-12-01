@@ -1,6 +1,13 @@
 # 文件索引
 
-產品介紹、下載與快速使用見 [專案 README](../README.md)。
+產品介紹與快速開始可選擇[繁體中文](../README.md)、[简体中文](../README.zh-Hans.md)或 [English](../README.en.md)。
+
+## 裁判使用
+
+- 裁判使用指南提供安裝步驟、房間與網站操作、日誌及更新說明。選擇[繁體中文](user-guide.md)、[简体中文](user-guide.zh-Hans.md)或 [English](user-guide.en.md)。
+- [裁判工作臺](m1/referee-workbench.md)說明帳號配對與賽前準備。[房內場次工具](m1/compact-fixture-tools.md)說明圖池、隊伍名單及邀請。
+- [應用程式設定](m1/app-settings.md)說明介面、通知、連線與更新。[記錄中心](m1/records-center.md)說明聊天日誌與操作核對。
+- [各版更新說明](releases/)收錄個別版本的變更。[GitHub Releases](https://github.com/OCLR-dev/OCLR-IRC/releases) 提供安裝包、校驗碼與建置資訊。
 
 ## 開發與進度
 
@@ -9,7 +16,7 @@
 | [開發指南](development.md) | 本機啟動、測試、打包與發布入口 |
 | [持續開發紀錄](m1/issue-progress-2026-10-31.md) | 修正、驗證與待驗收條件 |
 | [README 開發紀錄存檔](development-history.md) | 從原 README 移出的開發與修復筆記 |
-| [測試版建置](m1/ci-test-builds.md) | CI 產物、下載及驗證方式 |
+| [測試版建置紀錄](m1/ci-test-builds.md) | v0.4.0 的三平台產物與驗證紀錄 |
 | [Release CI](release-ci.md) | 發布流程與保護 |
 | [Apple 簽章 CI](apple-signing-ci.md) | macOS 簽章、公證與證據 |
 
@@ -36,5 +43,3 @@
 | [桌面授權契約](contracts/desktop-authorization.md)／[裁判 context API](contracts/referee-context-api.md) | 完整授權與裁判操作契約設計 |
 
 契約文件中的提案不代表網站已提供對應 API；JSON 範例為合成資料。早期驗證與歷史版本紀錄保留於 `docs/m0/`、`docs/m1/`。
-
-[應用程式設定](m1/app-settings.md) 補充背景執行、介面語言及關於頁的行為。
