@@ -88,7 +88,9 @@ export class AppUpdates {
   stop() { if (this.timer) clearTimeout(this.timer) }
 
   private update(patch: Partial<AppUpdateState>) {
-    this.state = { ...this.state, ...patch }
+    const next = { ...this.state, ...patch }
+    if (patch.status && patch.status !== 'error') delete next.retryDownload
+    this.state = next
     this.publish(this.state)
   }
 
@@ -112,7 +114,7 @@ export class AppUpdates {
       return
     }
     if (['checking', 'downloading', 'ready', 'installing'].includes(this.state.status)) return
-    this.update({ status: 'checking', version: null, progress: null, retryDownload: false })
+    this.update({ status: 'checking', version: null, progress: null })
     try {
       let version: string | null
       if (this.windows) {
@@ -125,7 +127,7 @@ export class AppUpdates {
 
   async download() {
     if (!this.windows || (this.state.status !== 'available' && !(this.state.status === 'error' && this.state.retryDownload))) return
-    this.update({ status: 'downloading', progress: 0, retryDownload: false })
+    this.update({ status: 'downloading', progress: 0 })
     try {
       const result = await this.windows.checkForUpdates()
       if (!result?.isUpdateAvailable) { this.update({ status: 'current', version: null, progress: null }); return }

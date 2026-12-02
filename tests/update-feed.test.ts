@@ -34,6 +34,9 @@ test('only newer stable GitHub releases are reported for manual download', async
   assert.equal(await publicRelease(reply('v0.9.0'), '0.9.0'), null)
   assert.equal(await publicRelease(reply('v0.9.0'), '0.10.0'), null)
   assert.equal(await publicRelease(reply('v0.9.0'), '0.9.0-rc.1'), '0.9.0')
+  const updates = new AppUpdates(reply('v0.9.0'), () => ({ mode: 'direct' }), '0.9.0', () => {})
+  await updates.check()
+  assert.deepEqual(updates.state, { mode: 'manual', status: 'current', version: null, progress: null })
   await assert.rejects(publicRelease(reply('v0.9.1-rc.1', true), '0.9.0'))
   await assert.rejects(publicRelease(reply('v0.9.1/installer'), '0.9.0'))
 })
@@ -70,6 +73,7 @@ test('Windows discards altered cached installers and retries download before exp
 
     await updates.download()
     assert.equal(updates.state.status, 'ready')
+    assert.equal(Object.hasOwn(updates.state, 'retryDownload'), false)
     writeFileSync(installer, altered)
     await updates.install()
     assert.equal(updates.state.status, 'error')
