@@ -30,6 +30,7 @@ async function createLinuxPackages(source, downloads, expected, version) {
 
     // FUSE mounts cannot run a setuid helper. Electron uses the user namespace sandbox.
     fs.rmSync(path.join(app, 'chrome-sandbox'))
+    fs.copyFileSync('licenses/APPIMAGE-RUNTIME-LICENSE.txt', path.join(app, 'APPIMAGE-RUNTIME-LICENSE.txt'))
     fs.writeFileSync(path.join(appDir, 'AppRun'), '#!/bin/sh\nset -eu\napp_dir="$(dirname -- "$0")"\nexec "$app_dir/app/oclr-irc" "$@"\n', { mode: 0o755 })
     const tools = []
     for (const [url, sha256] of appImageTools) {

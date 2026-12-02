@@ -11,7 +11,9 @@ test('installer distribution uses fixed native formats and rejects path or platf
   const commit = 'a'.repeat(40)
   assert.deepEqual(distribution('0.8.2', commit, 'windows', 'x64').installer, {file: 'OCLR-IRC-0.8.2-windows-x64-aaaaaaa-setup.exe', format: 'nsis'})
   assert.equal(distribution('0.8.2', commit, 'macos', 'arm64').installer.file, 'OCLR-IRC-0.8.2-macos-arm64-aaaaaaa.dmg')
-  assert.equal(distribution('0.8.2', commit, 'linux', 'x64').installer, null)
+  const linux = distribution('0.9.3', commit, 'linux', 'x64')
+  assert.deepEqual(linux.installer, { file: 'OCLR-IRC-0.9.3-linux-x64-aaaaaaa.rpm', format: 'rpm' })
+  assert.equal(linux.appImage, 'OCLR-IRC-0.9.3-linux-x64-aaaaaaa.AppImage')
   for (const args of [['../0.8.2', commit, 'windows', 'x64'], ['0.8.2', '../commit', 'macos', 'arm64'], ['0.8.2', commit, 'macos', 'x64'], ['0.8.2', commit, 'windows', 'arm64']]) assert.throws(() => distribution(...args))
 })
 
