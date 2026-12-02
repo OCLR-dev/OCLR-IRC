@@ -1,5 +1,7 @@
 # GitHub Release CI
 
+2026-12-02 v0.9.4 修正 Linux RPM 的安裝目錄權限，一般帳號可直接啟動。見 [更新說明](releases/v0.9.4.md)。
+
 2026-12-02 v0.9.3 加入 Linux x64 RPM 與 AppImage。見 [更新說明](releases/v0.9.3.md)。
 
 2026-12-01 v0.9.2 修正記錄中心的私訊操作範圍、房間名單、譜面時間估算與 macOS 手動更新提示。見 [更新說明](releases/v0.9.2.md)。
@@ -70,7 +72,7 @@ macOS 建置自 #95 使用 `macos-26` arm64 runner 與 Xcode 26+，在簽章前�
 
 三個格式共用 Electron Packager 的成品。RPM 以 `rpmbuild` 建置，主要以 ELF 函式庫能力宣告依賴，並安裝桌面選單、圖示和 `oclr-irc` 協定處理器。AppImage 使用固定版本與 SHA-256 的 appimagetool 及 AppImage Type 2 runtime。AppImage 的 Electron sandbox 使用使用者命名空間，受系統限制時可使用 RPM。
 
-CI 以 openSUSE Tumbleweed 容器執行 `zypper` 安裝、核對 RPM 內容、檢查 Electron runtime 及解除安裝，另以 Xvfb 啟動 AppImage 並核對離線登入畫面和版本。Release 會檢查三個 Linux 成品的檔名、來源與 SHA-256。實體桌面的原生 FUSE 掛載、網站喚回及跨版本升級仍需驗收。
+CI 以 openSUSE Tumbleweed 容器執行 `zypper` 安裝、核對 RPM 內容、以一般使用者身分檢查 Electron runtime 及解除安裝，另以 Xvfb 啟動 AppImage 並核對離線登入畫面和版本。Release 會檢查三個 Linux 成品的檔名、來源與 SHA-256。實體桌面的原生 FUSE 掛載、網站喚回及跨版本升級仍需驗收。
 
 ## 驗證紀錄
 
