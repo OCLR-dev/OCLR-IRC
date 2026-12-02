@@ -52,8 +52,9 @@ async function main() {
         if (!fs.existsSync(marker)) throw new Error('Reinstall removed existing user data')
         passed.push('silent NSIS update retains user data')
         execFileSync(path.join(target, 'Uninstall OCLR IRC.exe'), ['/S'], { stdio: 'inherit', timeout: 90000 })
-        for (let i = 0; i < 100 && fs.existsSync(path.join(target, 'OCLR IRC.exe')); i++) await delay(200)
-        if (fs.existsSync(path.join(target, 'OCLR IRC.exe')) || !fs.existsSync(marker)) throw new Error('Uninstall did not remove app or removed user data')
+        // NSIS removes the executable before cleaning up shortcuts in its detached uninstaller.
+        for (let i = 0; i < 100 && (fs.existsSync(executable) || fs.existsSync(shortcut)); i++) await delay(200)
+        if (fs.existsSync(executable) || !fs.existsSync(marker)) throw new Error('Uninstall did not remove app or removed user data')
         if (fs.existsSync(shortcut)) throw new Error('Uninstall left the desktop shortcut')
         if (spawnSync('reg.exe', ['query', 'HKCU\\Software\\Classes\\oclr-irc\\shell\\open\\command', '/ve'], {stdio: 'ignore'}).status === 0) throw new Error('Uninstall left the protocol registration')
         installed = false; passed.push('actual uninstall retains user data and removes protocol registration')
