@@ -19,6 +19,11 @@ async function main() {
     if (platform === 'windows') {
       if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('Windows installer smoke requires an ephemeral GitHub runner')
       // Hosted CI account only; no real profile, credentials or services are used.
+      const powershell = command => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 15000 }).trim()
+      const desktop = powershell("[Environment]::GetFolderPath('DesktopDirectory')")
+      if (!path.isAbsolute(desktop)) throw new Error('Windows runner desktop path unavailable')
+      const shortcut = path.join(desktop, 'OCLR IRC.lnk'), executable = path.join(target, 'OCLR IRC.exe')
+      if (fs.existsSync(shortcut)) throw new Error('Desktop shortcut already exists before installer smoke')
       const markerDir = path.join(process.env.APPDATA, 'oclr-ref-tools'), marker = path.join(markerDir, 'installer-ci-preserve.txt')
       fs.mkdirSync(markerDir, { recursive: true }); fs.writeFileSync(marker, 'synthetic installer retention marker')
       try {
@@ -27,7 +32,10 @@ async function main() {
         if (JSON.stringify(inner) !== JSON.stringify(metadata)) throw new Error('Installed build metadata mismatch')
         if (metadata.updatePublicKey && fs.readFileSync(path.join(target, 'resources', 'oclr-update-key.txt'), 'utf8') !== metadata.updatePublicKey) throw new Error('Installed updater key mismatch')
         const protocol = execFileSync('reg.exe', ['query', 'HKCU\\Software\\Classes\\oclr-irc\\shell\\open\\command', '/ve'], { encoding: 'utf8' })
-        if (!protocol.toLowerCase().includes(path.join(target, 'OCLR IRC.exe').toLowerCase()) || !protocol.includes('%1')) throw new Error('Installer protocol registration mismatch')
+        if (!protocol.toLowerCase().includes(executable.toLowerCase()) || !protocol.includes('%1')) throw new Error('Installer protocol registration mismatch')
+        const shortcutTarget = powershell("$shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'OCLR IRC.lnk'; if (Test-Path -LiteralPath $shortcut) { (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath }")
+        if (shortcutTarget.toLowerCase() !== executable.toLowerCase()) throw new Error('Installer desktop shortcut target mismatch')
+        passed.push('desktop shortcut points to the installed executable')
         passed.push('actual per-user silent install and protocol registration')
         await verifyStartup(path.join(target, 'OCLR IRC.exe'), path.join(temp, 'profile'), metadata)
         passed.push('installed app offline startup and exact version')
@@ -37,6 +45,7 @@ async function main() {
         execFileSync(path.join(target, 'Uninstall OCLR IRC.exe'), ['/S'], { stdio: 'inherit', timeout: 90000 })
         for (let i = 0; i < 100 && fs.existsSync(path.join(target, 'OCLR IRC.exe')); i++) await delay(200)
         if (fs.existsSync(path.join(target, 'OCLR IRC.exe')) || !fs.existsSync(marker)) throw new Error('Uninstall did not remove app or removed user data')
+        if (fs.existsSync(shortcut)) throw new Error('Uninstall left the desktop shortcut')
         if (spawnSync('reg.exe', ['query', 'HKCU\\Software\\Classes\\oclr-irc\\shell\\open\\command', '/ve'], {stdio: 'ignore'}).status === 0) throw new Error('Uninstall left the protocol registration')
         installed = false; passed.push('actual uninstall retains user data and removes protocol registration')
       } finally { fs.rmSync(marker, { force: true }) }

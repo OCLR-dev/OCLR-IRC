@@ -5,4 +5,5 @@ export interface AppUpdateState {
   status: UpdateStatus
   version: string | null
   progress: number | null
+  retryDownload?: boolean
 }

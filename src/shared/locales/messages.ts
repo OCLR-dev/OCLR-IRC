@@ -6,6 +6,8 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
   "目前已是最新版本。": {"zh-Hans": "当前已是最新版本。", "en": "You're up to date."},
   "已有新版本 {{v0}}。": {"zh-Hans": "已有新版本 {{v0}}。", "en": "Version {{v0}} is available."},
   "下載更新": {"zh-Hans": "下载更新", "en": "Download update"},
+  "重新下載更新": {"zh-Hans": "重新下载更新", "en": "Download update again"},
+  "請使用 GitHub 下載頁的 Windows 安裝程式，即可在程式內更新。": {"zh-Hans": "请使用 GitHub 下载页面的 Windows 安装程序，即可在应用内更新。", "en": "Use the Windows installer from GitHub to enable in-app updates."},
   "正在下載更新（{{v0}}%）…": {"zh-Hans": "正在下载更新（{{v0}}%）…", "en": "Downloading update ({{v0}}%)…"},
   "版本 {{v0}} 已下載。": {"zh-Hans": "版本 {{v0}} 已下载。", "en": "Version {{v0}} has been downloaded."},
   "重新啟動並安裝": {"zh-Hans": "重新启动并安装", "en": "Restart and install"},

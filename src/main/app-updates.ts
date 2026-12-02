@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync } from 'node:fs'
+import { rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { NsisUpdater } from 'electron-updater'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider'
@@ -9,6 +10,14 @@ import { decodeUpdatePublicKey, publicRelease, windowsUpdate } from './update-fe
 
 type WindowsInfo = Awaited<ReturnType<typeof windowsUpdate>>
 type Sparkle = { start(): void; check(): boolean }
+
+async function verifyInstaller(path: string, info: WindowsInfo['files'][number]) {
+  const file = await stat(path)
+  if (!file.isFile() || file.size !== info.size) throw new Error('Invalid update size')
+  const hash = createHash('sha512')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  if (hash.digest('base64') !== info.sha512) throw new Error('Invalid update checksum')
+}
 
 export class AppUpdates {
   state: AppUpdateState = { mode: 'manual', status: 'idle', version: null, progress: null }
@@ -61,13 +70,15 @@ export class AppUpdates {
     windows.autoDownload = false
     windows.autoInstallOnAppQuit = false
     windows.installDirectory = installDirectory
-    windows.on('error', () => this.update({ status: 'error', progress: null }))
-    windows.on('download-progress', progress => this.update({ progress: Math.min(100, Math.max(0, Math.floor(progress.percent))) }))
+    windows.on('error', () => { if (this.state.status === 'installing') this.downloadFailed() })
+    windows.on('download-progress', progress => {
+      if (this.state.status === 'downloading') this.update({ progress: Math.min(100, Math.max(0, Math.floor(progress.percent))) })
+    })
     this.windows = windows
     this.update({ mode: 'windows' })
     const schedule = (delay: number) => {
       this.timer = setTimeout(() => {
-        if (['idle', 'current', 'error', 'available'].includes(this.state.status)) void this.check()
+        if (!this.state.retryDownload && ['idle', 'current', 'error', 'available'].includes(this.state.status)) void this.check()
         schedule(6 * 60 * 60 * 1000)
       }, delay).unref()
     }
@@ -81,13 +92,27 @@ export class AppUpdates {
     this.publish(this.state)
   }
 
+  private downloadFailed() {
+    this.verifiedFile = null
+    this.update({ status: 'error', progress: null, retryDownload: true })
+  }
+
+  private async verifyCachedInstaller(path: string, info: WindowsInfo['files'][number]) {
+    try { await verifyInstaller(path, info) }
+    catch (error) {
+      // electron-updater can reuse an existing download without hashing it again during the same run.
+      await rm(path, { force: true }).catch(() => {})
+      throw error
+    }
+  }
+
   async check() {
     if (this.sparkle) {
       this.update({ status: this.sparkle.check() ? 'idle' : 'error' })
       return
     }
     if (['checking', 'downloading', 'ready', 'installing'].includes(this.state.status)) return
-    this.update({ status: 'checking', version: null, progress: null })
+    this.update({ status: 'checking', version: null, progress: null, retryDownload: false })
     try {
       let version: string | null
       if (this.windows) {
@@ -99,14 +124,15 @@ export class AppUpdates {
   }
 
   async download() {
-    if (!this.windows || this.state.status !== 'available') return
-    this.update({ status: 'downloading', progress: 0 })
+    if (!this.windows || (this.state.status !== 'available' && !(this.state.status === 'error' && this.state.retryDownload))) return
+    this.update({ status: 'downloading', progress: 0, retryDownload: false })
     try {
       const result = await this.windows.checkForUpdates()
       if (!result?.isUpdateAvailable) { this.update({ status: 'current', version: null, progress: null }); return }
       this.update({ version: result.updateInfo.version })
       const [info] = result.updateInfo.files
       if (!info?.size) throw new Error('Incomplete update file metadata')
+      const installer = { url: info.url, size: info.size, sha512: info.sha512 }
       const proxy = this.proxy()
       const session = this.windows.netSession
       if (proxy.mode === 'direct') await session.setProxy({ mode: 'direct' })
@@ -116,9 +142,11 @@ export class AppUpdates {
       }
       await session.closeAllConnections()
       const [path] = await this.windows.downloadUpdate()
-      this.verifiedFile = { path, info: { url: info.url, size: info.size, sha512: info.sha512 } }
+      if (!path) throw new Error('Missing downloaded installer')
+      await this.verifyCachedInstaller(path, installer)
+      this.verifiedFile = { path, info: installer }
       this.update({ status: 'ready', progress: null })
-    } catch { this.update({ status: 'error', progress: null }) }
+    } catch { this.downloadFailed() }
   }
 
   async install() {
@@ -126,12 +154,8 @@ export class AppUpdates {
     const { path, info } = this.verifiedFile
     this.update({ status: 'installing' })
     try {
-      const stat = statSync(path)
-      if (!stat.isFile() || stat.size !== info.size) throw new Error('Invalid update size')
-      const hash = createHash('sha512')
-      for await (const chunk of createReadStream(path)) hash.update(chunk)
-      if (hash.digest('base64') !== info.sha512) throw new Error('Invalid update checksum')
+      await this.verifyCachedInstaller(path, info)
       this.windows.quitAndInstall(true, true)
-    } catch { this.update({ status: 'error' }) }
+    } catch { this.downloadFailed() }
   }
 }

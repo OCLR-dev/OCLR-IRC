@@ -12,7 +12,9 @@
 | macOS（Apple Silicon，arm64） | 開啟 DMG，將 OCLR IRC 拖到「應用程式」後啟動。也提供 ZIP。 |
 | Linux x64 | 將 tar.gz 完整解壓縮到固定位置，再啟動程式。若要從網站開啟桌面程式，在該目錄執行 `./install-protocol.sh`。移動目錄後請再執行一次。 |
 
-在「設定 → 關於」可檢查更新。支援自動更新的 Windows 與 macOS 安裝版可在程式內確認安裝，Linux 和 Windows 可攜版提供下載連結。各版變更見[版本說明](releases/)。
+Windows 安裝程式會在目前使用者的桌面建立 **OCLR IRC** 捷徑。
+
+在「設定 → 關於」可檢查更新。Windows 安裝版可下載更新，完成後按「重新啟動並安裝」。macOS 由 Sparkle 處理安裝，Linux 和 Windows ZIP 版可透過同一頁的 GitHub 連結手動更新。各版變更見[版本說明](releases/)。
 
 需要測試特定提交時，登入 GitHub 後從 [Desktop test builds](https://github.com/OCLR-dev/OCLR-IRC/actions/workflows/test-builds.yml) 下載產物，保留期為 30 天。一般 macOS 測試包未經 Apple 公證，簽章狀態請看該次建置資訊。
 

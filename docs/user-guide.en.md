@@ -14,7 +14,9 @@ Download the package for your system. The release page includes SHA-256 checksum
 | macOS (Apple Silicon, arm64) | Open the DMG, drag OCLR IRC to Applications, then launch it. A ZIP is also available. |
 | Linux x64 | Extract the entire tar.gz archive to a permanent location and launch the app. To open the app from the OCLR website, run `./install-protocol.sh` in the extracted directory. Run it again if you move the directory. |
 
-Check for updates under **Settings → About**. Windows and macOS installations that support automatic updates let you confirm installation in the app. On Linux and portable Windows builds, the app provides a download link. [Release notes](releases/)
+The Windows installer adds an **OCLR IRC** shortcut to your desktop.
+
+Check for updates under **Settings → About**. On installed Windows builds, download the update and choose **Restart and install**. Sparkle handles updates on macOS. On Linux and portable Windows builds, follow the GitHub download link. [Release notes](releases/)
 
 To test a specific commit, sign in to GitHub and download its build artifact. Artifacts are available for 30 days. Routine macOS test builds lack Apple notarization. Check the build information for the signing status of a particular download. [Desktop test builds](https://github.com/OCLR-dev/OCLR-IRC/actions/workflows/test-builds.yml)
 

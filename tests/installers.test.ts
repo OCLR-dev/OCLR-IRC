@@ -26,6 +26,8 @@ test('NSIS uses the existing app identity, a per-user wizard and preserves user 
   assert.equal(config.nsis.deleteAppDataOnUninstall, false)
   assert.equal(config.nsis.runAfterFinish, false)
   assert.equal(config.nsis.oneClick, false)
+  assert.equal(config.nsis.createDesktopShortcut, true)
+  assert.equal(config.nsis.createStartMenuShortcut, true)
   assert.deepEqual(config.protocols[0].schemes, ['oclr-irc'])
   assert.equal(config.publish, null)
 })
