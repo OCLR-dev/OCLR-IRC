@@ -19,13 +19,14 @@ function windowsConfiguration(filename, output) {
   }
 }
 async function main() {
-  if (process.platform === 'linux') { console.log('Linux retains the portable tar.gz distribution.'); return }
   const dir = path.resolve('release/downloads'), metadata = JSON.parse(fs.readFileSync(path.join(dir, 'build-info.json'), 'utf8'))
-  const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : ''
+  const platform = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : process.platform === 'linux' ? 'linux' : ''
   const expected = distribution(require('../package.json').version, process.env.GITHUB_SHA, platform, process.arch)
-  if (metadata.version !== require('../package.json').version || metadata.commit !== process.env.GITHUB_SHA || JSON.stringify(metadata.installer) !== JSON.stringify(expected.installer)) throw new Error('Installer build identity mismatch')
+  if (metadata.version !== require('../package.json').version || metadata.commit !== process.env.GITHUB_SHA || JSON.stringify(metadata.installer) !== JSON.stringify(expected.installer) || metadata.appImage !== expected.appImage) throw new Error('Installer build identity mismatch')
   const source = path.resolve('release', `OCLR IRC-${process.platform}-${process.arch}`), target = path.join(dir, expected.installer.file)
-  if (platform === 'windows') {
+  if (platform === 'linux') {
+    await require('./create-linux-packages.cjs').createLinuxPackages(source, dir, expected, metadata.version)
+  } else if (platform === 'windows') {
     const { build, Platform, Arch } = require('electron-builder')
     const output = path.resolve('release/installer-output')
     const publicKey = updatePublicKey()
@@ -65,7 +66,11 @@ async function main() {
       await appleVerify('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', '--verbose=4', target])
     }
   }
-  fs.writeFileSync(path.join(dir, 'SHA256SUMS.txt'), `${await digest(path.join(dir, expected.archive))}  ${expected.archive}\n${await digest(target)}  ${path.basename(target)}\n`)
+  const files = [expected.archive, expected.installer.file]
+  if (expected.appImage) files.push(expected.appImage)
+  const sums = []
+  for (const file of files) sums.push(`${await digest(path.join(dir, file))}  ${file}`)
+  fs.writeFileSync(path.join(dir, 'SHA256SUMS.txt'), sums.join('\n') + '\n')
   console.log(`Created ${metadata.installer.format} distribution: ${path.basename(target)}`)
 }
 module.exports = { windowsConfiguration, main }

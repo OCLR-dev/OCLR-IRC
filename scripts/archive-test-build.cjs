@@ -14,12 +14,12 @@ async function main() {
   const folder = `OCLR IRC-${process.platform}-${process.arch}`
   const source = path.resolve('release', folder)
   if (!fs.statSync(source).isDirectory()) throw new Error('Packaged app is missing')
-  const { name, installer } = distribution(version, sha, platform, process.arch)
+  const { name, installer, appImage } = distribution(version, sha, platform, process.arch)
   const downloads = path.resolve('release/downloads')
   fs.mkdirSync(downloads, { recursive: true })
   const signing = platform === 'macos' ? JSON.parse(fs.readFileSync(path.join(source, 'mac-signing.json'), 'utf8')) : { signed: false, codeSigning: 'unsigned', notarized: false }
   const metadata = { version, commit: sha, platform, arch: process.arch, node: process.version, electron: require('electron/package.json').version,
-    builtAt: new Date().toISOString(), run: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`, ...signing, installer }
+    builtAt: new Date().toISOString(), run: `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`, ...signing, installer, ...(appImage ? { appImage } : {}) }
   const key = platform === 'linux' ? '' : updatePublicKey()
   if (key) metadata.updatePublicKey = key
   fs.copyFileSync('THIRD_PARTY_NOTICES.md', path.join(source, 'THIRD_PARTY_NOTICES.md'))

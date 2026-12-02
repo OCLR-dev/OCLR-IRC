@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OCLR IRC
+Comment=OCLR referee desktop IRC client
+Exec=oclr-irc %u
+Icon=oclr-irc
+Terminal=false
+Categories=Network;Chat;
+StartupWMClass=OCLR IRC
+MimeType=x-scheme-handler/oclr-irc;

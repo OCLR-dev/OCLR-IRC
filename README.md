@@ -8,7 +8,7 @@ OCLR IRC 是 osu! Chinese League Rookie（OCLR）裁判使用的桌面 IRC 客�
 
 ## 快速開始
 
-1. [下載最新正式版](https://github.com/OCLR-dev/OCLR-IRC/releases/latest)，選擇 Windows x64、macOS（Apple Silicon）或 Linux x64 版本。
+1. [下載最新正式版](https://github.com/OCLR-dev/OCLR-IRC/releases/latest)，選擇 Windows x64、macOS（Apple Silicon）或 Linux x64（RPM、AppImage、tar.gz）版本。
 2. 在「裁判工作臺」用 osu! 使用者名稱和 **IRC 專用密碼**登入。密碼可從 [osu! 帳號設定](https://osu.ppy.sh/home/account/edit)取得。
 3. 按「開啟 IRC 聊天」建立或加入比賽房間。若要與 OCLR 網站同步，請另行在瀏覽器授權，選擇獲派場次，待帳號名稱核對相符後按「連接網站 IRC」。
 
