@@ -1,5 +1,5 @@
 import { Icon } from './icons'
-import { BrandIcon } from './brand'
+import { BrandIcon, BrandWordmark } from './brand'
 import { AccountAvatar } from './account-avatar'
 import { useTranslation } from 'react-i18next'
 import { SettingsView } from './settings'
@@ -144,7 +144,7 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
           </section>
   return <div className="app-shell">
     <aside className="sidebar">
-      <div className="brand"><BrandIcon /><div><strong>OCLR</strong><span>IRC</span></div></div>
+      <div className="brand" role="img" aria-label="OCLR IRC"><BrandIcon /><div><BrandWordmark /><span>IRC</span></div></div>
       <nav aria-label={tr("主要導覽")}>
         <button data-page="workbench" className={page === 'workbench' ? 'nav-item selected' : 'nav-item'} title={tr("裁判工作臺")} aria-current={page === 'workbench' ? 'page' : undefined} onClick={() => setPage('workbench')}><Icon name="workbench" /><span className="nav-label">{tr("裁判工作臺")}</span></button>
         <button data-page="room" className={page === 'room' ? 'nav-item selected' : 'nav-item'} title={tr("IRC 聊天")} aria-current={page === 'room' ? 'page' : undefined} disabled={!online && !state.rooms.length} onClick={() => setPage('room')}><Icon name="room" /><span className="nav-label">{tr("IRC 聊天")}</span></button>

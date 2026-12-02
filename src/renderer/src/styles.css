@@ -12,12 +12,13 @@ button:focus-visible, input:focus-visible { outline: 2px solid #b4a0ff; outline-
 .sidebar { background: #15151b; border-right: 1px solid #282830; display: flex; flex-direction: column; padding: 29px 18px 0; }
 .brand { display: flex; align-items: center; gap: 11px; margin: 0 10px 48px; user-select: none; }
 .brand-symbol { display: block; flex: 0 0 40px; width: 40px; height: 40px; object-fit: contain; }
-.brand strong { display: block; font-size: 21px; line-height: 1.15; letter-spacing: .035em; font-weight: 680; }
+.brand > div { display: grid; gap: 3px; }
+.brand-wordmark { display: block; width: 88px; height: auto; }
 .brand div>span { color: #92919e; font-size: 11px; letter-spacing: .12em; }
 @media (min-width: 1440px) and (min-height: 800px) {
   .brand { gap: 14px; margin-inline: 0; margin-bottom: 40px; }
   .brand .brand-symbol { flex-basis: 64px; width: 64px; height: 64px; }
-  .brand strong { font-size: 28px; }
+  .brand .brand-wordmark { width: 96px; }
   .brand div>span { font-size: 13px; letter-spacing: .16em; }
 }
 @media (min-width: 1920px) and (min-height: 800px) {
@@ -534,7 +535,8 @@ main { min-height: 0; overflow: auto; }
 .chat-send-shortcut-select { max-width: 180px; }
 .notification-settings { display: grid; gap: 12px; }
 .about-app { display: flex; align-items: center; gap: 20px; }
-.about-app h2 { font-size: 24px; margin: 0; }
+.about-app h2 { display: flex; align-items: center; gap: 8px; font-size: 20px; margin: 0; }
+.about-app .brand-wordmark { width: 104px; }
 .about-details { display: grid; gap: 16px; padding: 24px 0; }
 .about-details > div { display: flex; gap: 24px; }
 .about-details dt { width: 100px; color: var(--muted); }

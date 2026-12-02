@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Input, Label, Tabs, TextField } from '@heroui/react'
 import { WorkspaceCheckbox, WorkspaceSelect } from './controls'
 import { tr } from './i18n'
-import { BrandIcon } from './brand'
+import { BrandIcon, BrandWordmark } from './brand'
 import { CHAT_FONT_FAMILIES, CHAT_FONT_SIZES, CHAT_SEND_SHORTCUTS, CHAT_TIMESTAMPS, modifiedEnterLabel, type AppPreferences, type AppSettings, type LanguagePreference } from '../../shared/preferences'
 import { networkProxyInput, PROXY_MODES, type NetworkProxy } from '../../shared/network-proxy'
 import type { AppUpdateState } from '../../shared/app-updates'
@@ -177,7 +177,7 @@ export function SettingsView({ settings, onChange }: { settings: AppSettings; on
         <NetworkSettings proxy={settings.preferences.networkProxy} disabled={busy || !window.oclr} save={networkProxy => save({ networkProxy })} />
       </Tabs.Panel>
       <Tabs.Panel id="about">
-        <section className="settings-section about-app"><BrandIcon /><div><h2>OCLR IRC</h2><p>{tr('OCLR 賽事裁判用 IRC 客戶端')}</p></div></section>
+        <section className="settings-section about-app"><BrandIcon /><div><h2><BrandWordmark /> IRC</h2><p>{tr('OCLR 賽事裁判用 IRC 客戶端')}</p></div></section>
         <dl className="about-details"><div><dt>{tr('版本')}</dt><dd>{settings.version}</dd></div><div><dt>{tr('作業系統')}</dt><dd>{({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' })[settings.platform as 'darwin' | 'win32' | 'linux'] ?? settings.platform}</dd></div><div><dt>{tr('授權')}</dt><dd>MIT</dd></div></dl>
         <div className="about-links"><Button variant="secondary" onPress={() => void open('repository')}>{tr('專案網站')} ↗</Button><Button variant="ghost" onPress={() => void open('license')}>{tr('開源授權')} ↗</Button><Button variant="ghost" onPress={() => void open('notices')}>{tr('第三方聲明')} ↗</Button></div>
         <p className="about-stack">Electron · React · HeroUI · i18next</p>

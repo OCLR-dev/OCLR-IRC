@@ -4,6 +4,8 @@
 
 ![OCLR IRC · Liru](resources/icons/icon-128.png)
 
+桌面圖示採用新繪的 Liru 和 OCLR S11 字標。資產及平台支援詳見 [Liru 應用圖示](docs/liru-app-icon.md)。
+
 OCLR IRC 是 osu! Chinese League Rookie（OCLR）裁判使用的桌面 IRC 客戶端。你可以在多個比賽房間聊天、查看哪些玩家已準備好、換圖及設定 Mods，也可以連接 OCLR 網站，處理指派給你的場次。
 
 ## 快速開始

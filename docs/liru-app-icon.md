@@ -1,5 +1,13 @@
 # Liru 應用圖標
 
+## 2026-12-02 圖示更新
+
+重新繪製 Liru 的頭肩像，保留薰衣草紫單側馬尾、嫩芽、紅藍交叉髮夾及運動外套。桌面主圖在下方加入 IRC 字樣，並直接疊入 [OCLR 官網 S11 字標](https://github.com/OCLR-dev/OCLR-website/blob/main/public/branding/home-s11/header-wordmark-light.svg)。專案內的 SVG 與來源 blob `01e3bac349b39c23c8b55ffa61c8dab02fb69329` 一致。介面側欄和關於頁將同一份 SVG 放在 Liru 頭像旁。
+
+`resources/icons/liru-portrait.png` 是 1024×1024 的透明原圖。執行 `npx electron scripts/generate-icons.cjs` 可從原圖和 SVG 重建應用程式 PNG、Windows ICO、macOS ICNS 與 Icon Composer 圖層、介面用 256 px 頭像及 Windows／Linux 彩色系統匣圖示。macOS 選單列沿用 16／32 px Liru 單色模板，隨系統明暗模式調整。
+
+## 2026-11-03 初版設計與驗證
+
 依使用者要求，以 [Liru 官方角色設定](https://oclr.org/wiki/liru)的 v1.2.1 運動服主設計改編。設計者為 JerrYamada，原參考圖及本次改編圖採 CC BY 4.0；隨包署名位於 [resources/icons/LICENSE.txt](../resources/icons/LICENSE.txt)，亦列入第三方聲明。應用原始碼維持 MIT。
 
 圖像使用內建 imagegen 生成，採頭肩構圖、紫色圓角底和大面積色塊。保留薰衣草紫髮、紫瞳、呆毛尖端嫩芽、角色右側（畫面左側）單馬尾、角色左側紅藍交叉髮夾，以及運動外套／白 T 恤。不水平翻轉，不使用 osu! 標誌或屆數。依使用者後續要求，主圖底部的對話徽章加入 OCLR 官方字標的配色／輪廓與 IRC 字樣；字標參考 [官網 SVG](https://oclr.org/branding/oclr-wordmark-dark.svg)，保留 OCL 淺色漸層、鮮紫 R 與四角星的識別。
@@ -12,7 +20,7 @@
 
 Main 從隨包 `resources/icons` 載入視窗及系統匣資產；開發模式亦設定 macOS Dock 圖標，封裝模式沿用 bundle 的 ICNS。Renderer 靜態匯入 256 px PNG，供側欄及關於頁使用，不開放任何外部圖片來源或新 IPC。側欄預設 40×40；視窗至少 1440×800 時增至 64×64，1920×800 時增至 80×80，並放大 OCLR／IRC 文字。尺寸依可用視窗空間調整，高像素密度螢幕使用同一高解析度資產；關於頁維持 40×40，900×640 小視窗保留緊湊側欄。
 
-修改主圖後，在有顯示環境的 checkout 執行 `npx electron scripts/generate-icons.cjs [master.png]`，會從主圖重新產生 PNG、ICO、ICNS，同步 `OCLR.icon/Assets/Liru.png`，並由可編輯 `tray-template.svg` 產生模板。這只是本機格式轉換，不重新呼叫圖像生成服務，不新增套件。常規建置直接使用已提交資產。圖像資產變更會觸發三平台 CI。
+常規建置直接使用已提交資產。圖像資產變更會觸發三平台 CI。
 
 ### macOS 原生圖示與尺寸（#95）
 
