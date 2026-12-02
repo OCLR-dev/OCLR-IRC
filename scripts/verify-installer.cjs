@@ -19,9 +19,12 @@ async function main() {
     if (platform === 'windows') {
       if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('Windows installer smoke requires an ephemeral GitHub runner')
       // Hosted CI account only; no real profile, credentials or services are used.
-      const powershell = command => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: 15000 }).trim()
-      const desktop = powershell("[Environment]::GetFolderPath('DesktopDirectory')")
+      const powershell = (command, env = {}) => execFileSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')
+      ], { encoding: 'utf8', timeout: 15000, env: { ...process.env, ...env } }).trim()
+      const desktop = powershell("(New-Object -ComObject WScript.Shell).SpecialFolders.Item('Desktop')")
       if (!path.isAbsolute(desktop)) throw new Error('Windows runner desktop path unavailable')
+      fs.mkdirSync(desktop, { recursive: true })
       const shortcut = path.join(desktop, 'OCLR IRC.lnk'), executable = path.join(target, 'OCLR IRC.exe')
       if (fs.existsSync(shortcut)) throw new Error('Desktop shortcut already exists before installer smoke')
       const markerDir = path.join(process.env.APPDATA, 'oclr-ref-tools'), marker = path.join(markerDir, 'installer-ci-preserve.txt')
@@ -33,8 +36,14 @@ async function main() {
         if (metadata.updatePublicKey && fs.readFileSync(path.join(target, 'resources', 'oclr-update-key.txt'), 'utf8') !== metadata.updatePublicKey) throw new Error('Installed updater key mismatch')
         const protocol = execFileSync('reg.exe', ['query', 'HKCU\\Software\\Classes\\oclr-irc\\shell\\open\\command', '/ve'], { encoding: 'utf8' })
         if (!protocol.toLowerCase().includes(executable.toLowerCase()) || !protocol.includes('%1')) throw new Error('Installer protocol registration mismatch')
-        const shortcutTarget = powershell("$shortcut = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'OCLR IRC.lnk'; if (Test-Path -LiteralPath $shortcut) { (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath }")
-        if (shortcutTarget.toLowerCase() !== executable.toLowerCase()) throw new Error('Installer desktop shortcut target mismatch')
+        if (!fs.existsSync(shortcut)) {
+          const links = fs.readdirSync(desktop).filter(name => name.toLowerCase().endsWith('.lnk'))
+          throw new Error(`Installer desktop shortcut missing at ${shortcut}; found: ${links.join(', ') || '(none)'}`)
+        }
+        const shortcutTarget = powershell("(New-Object -ComObject WScript.Shell).CreateShortcut($env:OCLR_VERIFY_SHORTCUT).TargetPath", { OCLR_VERIFY_SHORTCUT: shortcut })
+        if (!shortcutTarget || !fs.existsSync(shortcutTarget) || fs.realpathSync.native(shortcutTarget).toLowerCase() !== fs.realpathSync.native(executable).toLowerCase()) {
+          throw new Error(`Installer shortcut targets ${shortcutTarget || '(empty)'} instead of ${executable}`)
+        }
         passed.push('desktop shortcut points to the installed executable')
         passed.push('actual per-user silent install and protocol registration')
         await verifyStartup(path.join(target, 'OCLR IRC.exe'), path.join(temp, 'profile'), metadata)
