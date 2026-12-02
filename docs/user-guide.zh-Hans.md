@@ -12,7 +12,7 @@
 | --- | --- |
 | Windows x64 | 运行 Setup EXE 安装，或将便携版 ZIP 完整解压后启动。 |
 | macOS（Apple Silicon，arm64） | 打开 DMG，将 OCLR IRC 拖到“应用程序”文件夹后启动。也可以下载 ZIP。 |
-| Linux x64 | 将 tar.gz 完整解压到固定目录后启动。要从网站打开桌面应用，请在该目录运行 `./install-protocol.sh`。移动目录后需重新运行。 |
+| Linux x64 | 在 openSUSE Tumbleweed 上用 `sudo zypper install ./文件名.rpm` 安装，或用 `chmod +x ./文件名.AppImage` 后直接启动 AppImage。使用 tar.gz 时请完整解压到固定位置。要从网站打开程序，可在解压目录运行 `./install-protocol.sh`，移动目录后需再次运行。 |
 
 在“设置 → 关于”中可以检查更新。支持自动更新的 Windows 和 macOS 安装版可以在应用内确认安装。Linux 和 Windows 便携版提供下载链接。各版本的改动见[版本说明](releases/)。
 

@@ -1,5 +1,7 @@
 # GitHub Release CI
 
+2026-12-02 v0.9.3 加入 Linux x64 RPM 與 AppImage。見 [更新說明](releases/v0.9.3.md)。
+
 2026-12-01 v0.9.2 修正記錄中心的私訊操作範圍、房間名單、譜面時間估算與 macOS 手動更新提示。見 [更新說明](releases/v0.9.2.md)。
 
 2026-11-24 v0.9.1：加入 GitHub 正式版更新入口、macOS Sparkle 與 Windows 安裝版更新支援。見 [更新說明](releases/v0.9.1.md)。
@@ -41,7 +43,7 @@
 - 推送既有版本 tag `v<package.json version>` 時自動執行；package-lock 版本也必須一致。版本不符立即停止，不代為建立、移動或覆寫 tag。
 - GitHub Actions → OCLR IRC release → Run workflow：預設 `dry_run=true`，可從 main 執行完整測試、打包、跨平台成品校驗與彙整，但跳過發布。
 - 手動正式執行必須選擇已存在的版本 tag，取消 dry_run；從 main 取消 dry_run 會被驗證拒絕。
-- Windows x64 安裝版 EXE／ZIP、Linux x64 tar.gz、macOS arm64 DMG／ZIP、合併 SHA256SUMS.txt 及 build-info.json 成為 GitHub Release assets。直接從 Releases 下載，不受 Actions artifacts 的 30 天保留期限限制。
+- Windows x64 安裝版 EXE／ZIP、Linux x64 RPM／AppImage／tar.gz、macOS arm64 DMG／ZIP、合併 SHA256SUMS.txt 及 build-info.json 成為 GitHub Release assets。直接從 Releases 下載，不受 Actions artifacts 的 30 天保留期限限制。
 
 從 `v0.9.0` 起，沒有預發佈後綴的版本 tag 會發佈為 GitHub 正式版並設為 **Latest**。帶有 `-rc.1` 等預發佈後綴的 tag 會發佈為 **Pre-release**。正式發佈要求 macOS Developer ID 簽章與 Apple 公證。一般 CI 測試包使用 ad-hoc 簽章，見 [簽章設定及驗證](apple-signing-ci.md)。
 
@@ -63,6 +65,12 @@ macOS 建置自 #95 使用 `macos-26` arm64 runner 與 Xcode 26+，在簽章前�
 正式版有配置金鑰時，簽章的 macOS App 會內嵌 Sparkle 框架與公鑰。Windows NSIS 安裝版會內嵌同一公鑰。彙整工作驗證三平台成品後，產生含 DMG Ed25519 簽章的 `appcast.xml` 與含 Windows 安裝器 SHA-512、檔案大小及簽章的 `windows-update.json`。兩份更新資產隨正式版一同公開，客戶端由 `releases/latest/download/` 讀取。Windows 安裝器沿用目前的封裝方式，更新信任根為內嵌的 Ed25519 公鑰。
 
 兩個設定均空白時，流程仍可發佈供手動下載的版本。已啟用更新的版本要持續取得新版，後續正式發佈也需提供更新資產。預發佈、一般 PR 測試包與 Linux 維持手動更新。發佈第一個含更新器的版本後，須從該版本安裝並驗證能升至後續版本。
+
+## Linux x64 發佈格式
+
+三個格式共用 Electron Packager 的成品。RPM 以 `rpmbuild` 建置，主要以 ELF 函式庫能力宣告依賴，並安裝桌面選單、圖示和 `oclr-irc` 協定處理器。AppImage 使用固定版本與 SHA-256 的 appimagetool 及 AppImage Type 2 runtime。AppImage 的 Electron sandbox 使用使用者命名空間，受系統限制時可使用 RPM。
+
+CI 以 openSUSE Tumbleweed 容器執行 `zypper` 安裝、核對 RPM 內容、檢查 Electron runtime 及解除安裝，另以 Xvfb 啟動 AppImage 並核對離線登入畫面和版本。Release 會檢查三個 Linux 成品的檔名、來源與 SHA-256。實體桌面的原生 FUSE 掛載、網站喚回及跨版本升級仍需驗收。
 
 ## 驗證紀錄
 

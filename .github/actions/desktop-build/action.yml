@@ -68,6 +68,12 @@ runs:
         OCLR_UPDATE_PUBLIC_KEY: ${{ inputs.update_public_key }}
       shell: bash
       run: node scripts/archive-test-build.cjs
+    - name: Install Linux packaging tools
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y rpm desktop-file-utils
     - name: Create native installers
       env:
         OCLR_UPDATE_PUBLIC_KEY: ${{ inputs.update_public_key }}
@@ -85,6 +91,10 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/verify-archive.cjs
+    - name: Verify Linux RPM and AppImage
+      if: runner.os == 'Linux'
+      shell: bash
+      run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24" node scripts/verify-linux-packages.cjs
     - name: Upload downloadable test build
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:

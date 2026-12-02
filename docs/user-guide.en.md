@@ -12,7 +12,7 @@ Download the package for your system. The release page includes SHA-256 checksum
 | --- | --- |
 | Windows x64 | Run the setup EXE, or extract the entire portable ZIP and launch the app. |
 | macOS (Apple Silicon, arm64) | Open the DMG, drag OCLR IRC to Applications, then launch it. A ZIP is also available. |
-| Linux x64 | Extract the entire tar.gz archive to a permanent location and launch the app. To open the app from the OCLR website, run `./install-protocol.sh` in the extracted directory. Run it again if you move the directory. |
+| Linux x64 | On openSUSE Tumbleweed, install with `sudo zypper install ./filename.rpm`. For AppImage, run `chmod +x ./filename.AppImage` and launch it directly. For tar.gz, extract the archive to a permanent location. Run `./install-protocol.sh` in the extracted directory to handle website links and repeat if you move the directory. |
 
 Check for updates under **Settings → About**. Windows and macOS installations that support automatic updates let you confirm installation in the app. On Linux and portable Windows builds, the app provides a download link. [Release notes](releases/)
 

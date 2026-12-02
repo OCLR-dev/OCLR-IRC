@@ -42,16 +42,29 @@ test('release assembly requires all three identities and hashes before producing
   const temp = mkdtempSync(join(tmpdir(), 'oclr-release-')), input = join(temp, 'input'), output = join(temp, 'output')
   const sha = 'a'.repeat(40), version = '0.9.0'
   mkdirSync(input)
-  let archive = '', metadataFile = ''
+  let archive = '', metadataFile = '', linuxPackage = ''
   try {
     for (const [platform, arch, ext] of [['windows', 'x64', '.zip'], ['linux', 'x64', '.tar.gz'], ['macos', 'arm64', '.zip']]) {
-      const {name, installer} = distribution(version, sha, platform, arch), dir = join(input, name), filename = name + ext
+      const {name, installer, appImage} = distribution(version, sha, platform, arch), dir = join(input, name), filename = name + ext
       mkdirSync(dir); archive = join(dir, filename); writeFileSync(archive, 'synthetic archive')
-      if (installer) writeFileSync(join(dir, installer.file), 'synthetic installer')
-      writeFileSync(join(dir, 'SHA256SUMS.txt'), `${createHash('sha256').update('synthetic archive').digest('hex')}  ${filename}\n` + (installer ? `${createHash('sha256').update('synthetic installer').digest('hex')}  ${installer.file}\n` : ''))
+      writeFileSync(join(dir, installer.file), 'synthetic installer')
+      const hash = (contents: string, file: string) => `${createHash('sha256').update(contents).digest('hex')}  ${file}\n`
+      let checksums = hash('synthetic archive', filename) + hash('synthetic installer', installer.file)
+      if (appImage) {
+        linuxPackage = join(dir, appImage)
+        writeFileSync(linuxPackage, 'synthetic AppImage')
+        checksums += hash('synthetic AppImage', appImage)
+      }
+      writeFileSync(join(dir, 'SHA256SUMS.txt'), checksums)
       metadataFile = join(dir, 'build-info.json')
-      writeFileSync(metadataFile, JSON.stringify({ version, commit: sha, platform, arch, installer, signed: false }))
+      writeFileSync(metadataFile, JSON.stringify({ version, commit: sha, platform, arch, installer, appImage, signed: false }))
     }
+    rmSync(linuxPackage)
+    await assert.rejects(assemble(input, output, version, sha), /Unexpected distribution files/)
+    writeFileSync(linuxPackage, 'corrupt AppImage')
+    await assert.rejects(assemble(input, output, version, sha), /checksum/)
+    writeFileSync(linuxPackage, 'synthetic AppImage')
+    assert.equal(existsSync(output), false)
     await assert.rejects(assemble(input, output, version, sha, true), /notarized/); assert.equal(existsSync(output), false)
     const originalMetadata = readFileSync(metadataFile)
     writeFileSync(metadataFile, JSON.stringify({ version, commit: 'b'.repeat(40), platform: 'macos', arch: 'arm64', installer: distribution(version, sha, 'macos', 'arm64').installer, signed: false }))
@@ -59,7 +72,7 @@ test('release assembly requires all three identities and hashes before producing
     writeFileSync(metadataFile, originalMetadata); writeFileSync(archive, 'corrupt')
     await assert.rejects(assemble(input, output, version, sha), /checksum/); assert.equal(existsSync(output), false)
     writeFileSync(archive, 'synthetic archive'); await assemble(input, output, version, sha)
-    assert.equal(readFileSync(join(output, 'SHA256SUMS.txt'), 'utf8').trim().split('\n').length, 5)
+    assert.equal(readFileSync(join(output, 'SHA256SUMS.txt'), 'utf8').trim().split('\n').length, 7)
     assert.equal(JSON.parse(readFileSync(join(output, 'build-info.json'), 'utf8')).length, 3)
     const notes = readFileSync(join(output, 'RELEASE_NOTES.md'), 'utf8')
     assert.match(notes, /正式版 \/ Stable release/)
@@ -76,6 +89,9 @@ test('release assembly requires all three identities and hashes before producing
     writeFileSync(dmg, 'synthetic installer')
     assert.ok(notes.includes('-setup.exe'))
     assert.ok(notes.includes('.dmg'))
+    const linux = distribution(version, sha, 'linux', 'x64')
+    assert.ok(notes.includes(`[RPM](https://github.com/OCLR-dev/OCLR-IRC/releases/download/v${version}/${linux.installer.file})`))
+    assert.ok(notes.includes(`[AppImage](https://github.com/OCLR-dev/OCLR-IRC/releases/download/v${version}/${linux.appImage})`))
     writeFileSync(metadataFile, JSON.stringify({ version, commit: sha, platform: 'macos', arch: 'arm64', installer: distribution(version, sha, 'macos', 'arm64').installer, signed: true, codeSigning: 'developer-id', notarized: true, teamId: 'ABCDEF1234' }))
     await assemble(input, output, version, sha, true)
     assert.match(readFileSync(join(output, 'RELEASE_NOTES.md'), 'utf8'), /macOS App and DMG are Developer ID signed/)

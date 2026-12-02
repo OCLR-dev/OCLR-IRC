@@ -32,6 +32,8 @@ npm run test:ui
 
 介面測試需要桌面顯示環境與本機 loopback 連線；Linux CI 使用 Xvfb。各平台打包命令為 `npm run package:win`、`npm run package:linux`、`npm run package:mac`，輸出於 `release/`；macOS 打包需在 macOS 執行。
 
+Linux 的 `npm run package:linux` 會建置共用的 Electron 成品。CI 接著執行 `node scripts/archive-test-build.cjs` 和 `node scripts/create-installers.cjs`，生成 tar.gz、RPM 和 AppImage。兩個指令使用 `GITHUB_SHA` 記錄版本來源，Linux 建包需要 `rpmbuild`、`curl` 及 `desktop-file-validate`。詳見 [Release CI](release-ci.md)。
+
 ## 發布
 
 推送與 `package.json` 版本相符的 `v*` tag，會觸發三平台測試、打包與校驗。從 v0.9.0 起，一般版本 tag 發佈為正式版（Latest），帶預發佈後綴的版本則發佈為 Pre-release。發佈要求 macOS Developer ID 簽章與 Apple 公證。手動 dry-run 可在發佈前執行建置驗證。詳見 [Release CI](release-ci.md)。
