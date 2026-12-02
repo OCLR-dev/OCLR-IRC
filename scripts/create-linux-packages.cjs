@@ -22,6 +22,8 @@ async function createLinuxPackages(source, downloads, expected, version) {
     fs.rmSync(path.join(app, 'README.txt'))
     fs.copyFileSync('LICENSE', path.join(app, 'OCLR-LICENSE.txt'))
     fs.copyFileSync('resources/linux/oclr-irc.desktop', path.join(appDir, 'oclr-irc.desktop'))
+    // Packager can leave owner-only modes in its output. Installed files must be readable by all users.
+    execFileSync('chmod', ['-R', 'a+rX,go-w', app])
 
     const rpmVersion = version.replace(/-(.*)/, (_, suffix) => '~' + suffix.replaceAll('-', '.'))
     execFileSync('rpmbuild', ['-bb', '--define', `_topdir ${temp}`, '--define', `_sourcedir ${appDir}`,
