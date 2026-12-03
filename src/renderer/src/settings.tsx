@@ -7,7 +7,7 @@ import { CHAT_FONT_FAMILIES, CHAT_FONT_SIZES, CHAT_SEND_SHORTCUTS, CHAT_TIMESTAM
 import { networkProxyInput, PROXY_MODES, type NetworkProxy } from '../../shared/network-proxy'
 import type { AppUpdateState } from '../../shared/app-updates'
 
-function UpdateSettings() {
+function UpdateSettings({ platform }: { platform: string }) {
   const [state, setState] = useState<AppUpdateState | null>(null)
   const [error, setError] = useState(false)
   const updates = window.oclr?.updates
@@ -33,11 +33,13 @@ function UpdateSettings() {
     ready: tr('版本 {{v0}} 已下載。', { v0: version }), installing: tr('正在重新啟動並安裝…'), error: ''
   }
   const busy = status === 'checking' || status === 'downloading' || status === 'installing'
+  const canDownload = state?.mode === 'windows' && (status === 'available' || status === 'error' && state.retryDownload)
   return <section className="settings-section" aria-labelledby="app-updates-title">
     <h2 id="app-updates-title">{tr('應用程式更新')}</h2>
+    {platform === 'win32' && state?.mode === 'manual' && <p>{tr('請使用 GitHub 下載頁的 Windows 安裝程式，即可在程式內更新。')}</p>}
     <div className="about-links">
       {status === 'ready' ? <Button variant="primary" onPress={() => void run('install')}>{tr('重新啟動並安裝')}</Button>
-        : state?.mode === 'windows' && status === 'available' ? <Button variant="primary" onPress={() => void run('download')}>{tr('下載更新')}</Button>
+        : canDownload ? <Button variant="primary" onPress={() => void run('download')}>{tr(state?.retryDownload ? '重新下載更新' : '下載更新')}</Button>
         : <Button variant="secondary" isDisabled={!state || busy} onPress={() => void run('check')}>{tr('檢查更新')}</Button>}
       <Button variant="ghost" isDisabled={!updates} onPress={() => void run('openReleases')}>{tr('GitHub 下載頁')} ↗</Button>
     </div>
@@ -178,10 +180,10 @@ export function SettingsView({ settings, onChange }: { settings: AppSettings; on
       </Tabs.Panel>
       <Tabs.Panel id="about">
         <section className="settings-section about-app"><BrandIcon /><div><h2>OCLR IRC</h2><p>{tr('OCLR 賽事裁判用 IRC 客戶端')}</p></div></section>
+        <UpdateSettings platform={settings.platform} />
         <dl className="about-details"><div><dt>{tr('版本')}</dt><dd>{settings.version}</dd></div><div><dt>{tr('作業系統')}</dt><dd>{({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' })[settings.platform as 'darwin' | 'win32' | 'linux'] ?? settings.platform}</dd></div><div><dt>{tr('授權')}</dt><dd>MIT</dd></div></dl>
         <div className="about-links"><Button variant="secondary" onPress={() => void open('repository')}>{tr('專案網站')} ↗</Button><Button variant="ghost" onPress={() => void open('license')}>{tr('開源授權')} ↗</Button><Button variant="ghost" onPress={() => void open('notices')}>{tr('第三方聲明')} ↗</Button></div>
         <p className="about-stack">Electron · React · HeroUI · i18next</p>
-        <UpdateSettings />
       </Tabs.Panel>
     </Tabs>
     {error && <p role="alert" className="error-message">{tr(error)}</p>}

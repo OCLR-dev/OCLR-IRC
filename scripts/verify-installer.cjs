@@ -19,6 +19,14 @@ async function main() {
     if (platform === 'windows') {
       if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('Windows installer smoke requires an ephemeral GitHub runner')
       // Hosted CI account only; no real profile, credentials or services are used.
+      const powershell = (command, env = {}) => execFileSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')
+      ], { encoding: 'utf8', timeout: 15000, env: { ...process.env, ...env } }).trim()
+      const desktop = powershell("(New-Object -ComObject WScript.Shell).SpecialFolders.Item('Desktop')")
+      if (!path.isAbsolute(desktop)) throw new Error('Windows runner desktop path unavailable')
+      fs.mkdirSync(desktop, { recursive: true })
+      const shortcut = path.join(desktop, 'OCLR IRC.lnk'), executable = path.join(target, 'OCLR IRC.exe')
+      if (fs.existsSync(shortcut)) throw new Error('Desktop shortcut already exists before installer smoke')
       const markerDir = path.join(process.env.APPDATA, 'oclr-ref-tools'), marker = path.join(markerDir, 'installer-ci-preserve.txt')
       fs.mkdirSync(markerDir, { recursive: true }); fs.writeFileSync(marker, 'synthetic installer retention marker')
       try {
@@ -27,7 +35,16 @@ async function main() {
         if (JSON.stringify(inner) !== JSON.stringify(metadata)) throw new Error('Installed build metadata mismatch')
         if (metadata.updatePublicKey && fs.readFileSync(path.join(target, 'resources', 'oclr-update-key.txt'), 'utf8') !== metadata.updatePublicKey) throw new Error('Installed updater key mismatch')
         const protocol = execFileSync('reg.exe', ['query', 'HKCU\\Software\\Classes\\oclr-irc\\shell\\open\\command', '/ve'], { encoding: 'utf8' })
-        if (!protocol.toLowerCase().includes(path.join(target, 'OCLR IRC.exe').toLowerCase()) || !protocol.includes('%1')) throw new Error('Installer protocol registration mismatch')
+        if (!protocol.toLowerCase().includes(executable.toLowerCase()) || !protocol.includes('%1')) throw new Error('Installer protocol registration mismatch')
+        if (!fs.existsSync(shortcut)) {
+          const links = fs.readdirSync(desktop).filter(name => name.toLowerCase().endsWith('.lnk'))
+          throw new Error(`Installer desktop shortcut missing at ${shortcut}; found: ${links.join(', ') || '(none)'}`)
+        }
+        const shortcutTarget = powershell("(New-Object -ComObject WScript.Shell).CreateShortcut($env:OCLR_VERIFY_SHORTCUT).TargetPath", { OCLR_VERIFY_SHORTCUT: shortcut })
+        if (!shortcutTarget || !fs.existsSync(shortcutTarget) || fs.realpathSync.native(shortcutTarget).toLowerCase() !== fs.realpathSync.native(executable).toLowerCase()) {
+          throw new Error(`Installer shortcut targets ${shortcutTarget || '(empty)'} instead of ${executable}`)
+        }
+        passed.push('desktop shortcut points to the installed executable')
         passed.push('actual per-user silent install and protocol registration')
         await verifyStartup(path.join(target, 'OCLR IRC.exe'), path.join(temp, 'profile'), metadata)
         passed.push('installed app offline startup and exact version')
@@ -35,8 +52,10 @@ async function main() {
         if (!fs.existsSync(marker)) throw new Error('Reinstall removed existing user data')
         passed.push('silent NSIS update retains user data')
         execFileSync(path.join(target, 'Uninstall OCLR IRC.exe'), ['/S'], { stdio: 'inherit', timeout: 90000 })
-        for (let i = 0; i < 100 && fs.existsSync(path.join(target, 'OCLR IRC.exe')); i++) await delay(200)
-        if (fs.existsSync(path.join(target, 'OCLR IRC.exe')) || !fs.existsSync(marker)) throw new Error('Uninstall did not remove app or removed user data')
+        // NSIS removes the executable before cleaning up shortcuts in its detached uninstaller.
+        for (let i = 0; i < 100 && (fs.existsSync(executable) || fs.existsSync(shortcut)); i++) await delay(200)
+        if (fs.existsSync(executable) || !fs.existsSync(marker)) throw new Error('Uninstall did not remove app or removed user data')
+        if (fs.existsSync(shortcut)) throw new Error('Uninstall left the desktop shortcut')
         if (spawnSync('reg.exe', ['query', 'HKCU\\Software\\Classes\\oclr-irc\\shell\\open\\command', '/ve'], {stdio: 'ignore'}).status === 0) throw new Error('Uninstall left the protocol registration')
         installed = false; passed.push('actual uninstall retains user data and removes protocol registration')
       } finally { fs.rmSync(marker, { force: true }) }

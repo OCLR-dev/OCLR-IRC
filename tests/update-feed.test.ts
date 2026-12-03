@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, verify } from 'node:crypto'
+import { createHash, generateKeyPairSync, verify } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -34,8 +34,59 @@ test('only newer stable GitHub releases are reported for manual download', async
   assert.equal(await publicRelease(reply('v0.9.0'), '0.9.0'), null)
   assert.equal(await publicRelease(reply('v0.9.0'), '0.10.0'), null)
   assert.equal(await publicRelease(reply('v0.9.0'), '0.9.0-rc.1'), '0.9.0')
+  const updates = new AppUpdates(reply('v0.9.0'), () => ({ mode: 'direct' }), '0.9.0', () => {})
+  await updates.check()
+  assert.deepEqual(updates.state, { mode: 'manual', status: 'current', version: null, progress: null })
   await assert.rejects(publicRelease(reply('v0.9.1-rc.1', true), '0.9.0'))
   await assert.rejects(publicRelease(reply('v0.9.1/installer'), '0.9.0'))
+})
+
+test('Windows discards altered cached installers and retries download before explicit installation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'oclr-synthetic-installer-cache-'))
+  const installer = join(dir, 'synthetic-setup.exe')
+  const expected = Buffer.from('synthetic installer')
+  const altered = Buffer.alloc(expected.length)
+  const info = { url: 'https://github.com/OCLR-dev/OCLR-IRC/releases', size: expected.length, sha512: createHash('sha512').update(expected).digest('base64') }
+  const updates = new AppUpdates(() => assert.fail('Unexpected update request'), () => ({ mode: 'direct' }), '0.9.2', () => {})
+  let downloads = 0
+  let installations = 0
+  Object.assign(updates, { windows: {
+    async checkForUpdates() { return { isUpdateAvailable: true, updateInfo: { version: '0.9.3', files: [info] } } },
+    netSession: { async setProxy() {}, async closeAllConnections() {} },
+    async downloadUpdate() {
+      writeFileSync(installer, ++downloads === 1 ? altered : expected)
+      return [installer]
+    },
+    quitAndInstall(silent: boolean, restart: boolean) {
+      assert.equal(silent, true)
+      assert.equal(restart, true)
+      installations++
+    }
+  } })
+  try {
+    await updates.check()
+    assert.equal(updates.state.status, 'available')
+    await updates.download()
+    assert.equal(updates.state.status, 'error')
+    assert.equal(updates.state.retryDownload, true)
+    assert.equal(existsSync(installer), false)
+
+    await updates.download()
+    assert.equal(updates.state.status, 'ready')
+    assert.equal(Object.hasOwn(updates.state, 'retryDownload'), false)
+    writeFileSync(installer, altered)
+    await updates.install()
+    assert.equal(updates.state.status, 'error')
+    assert.equal(updates.state.retryDownload, true)
+    assert.equal(existsSync(installer), false)
+    assert.equal(installations, 0)
+
+    await updates.download()
+    assert.equal(updates.state.status, 'ready')
+    assert.equal(installations, 0)
+    await updates.install()
+    assert.equal(installations, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('stable release metadata authenticates both the Windows installer identity and the Sparkle archive', async () => {
