@@ -12,11 +12,11 @@ async function verifyIdentity(downloads, platform, arch, commit, version) {
   return { filename: checked.archive, metadata: checked.metadata }
 }
 
-async function verifyStartup(executable, profile, metadata) {
+async function verifyStartup(executable, profile, metadata, extraEnv = {}) {
   let child, ws
   try {
     let endpoint, stderr = '', launchError
-    child = spawn(executable, ['--remote-debugging-port=0', `--user-data-dir=${profile}`], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, OCLR_QA_TEMP: profile } })
+    child = spawn(executable, ['--remote-debugging-port=0', `--user-data-dir=${profile}`], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...extraEnv, OCLR_QA_TEMP: profile } })
     child.on('error', error => { launchError = error.message })
     child.stderr.on('data', chunk => { stderr = (stderr + chunk.toString()).slice(-16384); endpoint = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/[^\s]+)/.exec(stderr)?.[1] })
     for (let i = 0; i < 100 && !endpoint && !launchError && child.exitCode === null; i++) {

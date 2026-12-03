@@ -53,7 +53,12 @@ async function assemble(input, output, version, sha, requireSignedMac = false) {
   const changelog = `docs/releases/v${version}.md`
   const changes = fs.existsSync(path.join(__dirname, '..', changelog)) ? `\n\n[本版更新說明 / What's new](${source}/${changelog})` : ''
   const names = { windows: 'Windows', linux: 'Linux', macos: 'macOS (Apple Silicon)' }
-  const downloads = checked.map(item => `| ${names[item.metadata.platform]} | ${item.metadata.arch} | ${item.installer ? `[${item.installer.format === 'nsis' ? 'Installer EXE' : 'DMG'}](${base}/${item.installer.file})` : '—'} | [${item.metadata.platform === 'linux' ? 'tar.gz' : 'ZIP'}](${base}/${item.archive}) |`).join('\n')
+  const formats = { nsis: 'Installer EXE', rpm: 'RPM', dmg: 'DMG' }
+  const downloads = checked.map(item => {
+    const portable = [`[${item.appImage ? 'tar.gz' : 'ZIP'}](${base}/${item.archive})`]
+    if (item.appImage) portable.unshift(`[AppImage](${base}/${item.appImage})`)
+    return `| ${names[item.metadata.platform]} | ${item.metadata.arch} | [${formats[item.installer.format]}](${base}/${item.installer.file}) | ${portable.join(' · ')} |`
+  }).join('\n')
   fs.writeFileSync(path.join(output, 'RELEASE_NOTES.md'), `# OCLR IRC v${version}
 
 ${releaseLabel}${changes}
@@ -66,9 +71,9 @@ ${downloads}
 
 [SHA256 校驗碼](${base}/SHA256SUMS.txt) · [建置與簽章資訊](${base}/build-info.json)
 
-Windows 請執行 Setup EXE，安裝後從開始功能表啟動。macOS 請開啟 DMG，將 OCLR IRC.app 拖至 Applications。使用 Linux 或可攜版時，請完整解壓縮後再執行。
+Windows 請執行 Setup EXE，安裝後從開始功能表啟動。macOS 請開啟 DMG，將 OCLR IRC.app 拖至 Applications。openSUSE Tumbleweed 可用 \`sudo zypper install ./檔名.rpm\` 安裝。AppImage 加上執行權限後即可啟動。使用 ZIP 或 tar.gz 時，請先完整解壓縮。
 
-Run the setup EXE on Windows. On macOS, open the DMG and drag the app to Applications. Extract portable archives completely before launching. Verify downloads using SHA256SUMS.txt.
+Run the setup EXE on Windows. On macOS, open the DMG and drag the app to Applications. On openSUSE Tumbleweed, install the RPM with \`sudo zypper install ./filename.rpm\`. Make the AppImage executable before launching it. Extract ZIP or tar.gz archives completely. Verify downloads using SHA256SUMS.txt.
 
 ## 簽章 / Signing
 

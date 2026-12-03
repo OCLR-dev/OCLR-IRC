@@ -118,6 +118,8 @@ SPIKE-01 若無法可靠取得特定狀態，正式規格使用 unknown／人工
 
 ### 3.5 端到端整合與交付
 
+2026-12-02：RELEASE-01 新增 Linux x64 RPM／AppImage 及 CI 成品檢查。L11 的真實桌面與跨版本升級／復原仍為 partial。見 [Release CI](release-ci.md)。
+
 2026-10-29：0.7.0 新增關窗保留 session／背景輪詢、系統匣恢復、Linux 工作列 fallback、單實例喚回及明確退出清理；見 [背景執行](m1/background-running.md)。屬 DESK-01／IRC 生命週期增量，無開機自啟或新保存政策，M1 實機 gate 與 OCLR 正式聯調缺口仍保留。
 
 2026-10-28 增量：使用者另要求手動新建房間按鈕，0.5.0 先交付 LOBBY-01 的 make 切片，連同 CORE-01／02 必需的單次意圖、送前持久化、節流、未知鎖定與重連不重送。新增安裝範圍最小 SQLite metadata，不包含私人日誌或 OCLR 綁定；詳細界線與證據見 [手動開房](m1/create-match-room.md)。CORE-01／02、LOG-01、LOBBY-01 **均保持 partial**，完整依賴未完成；尚需真實 make 樣本、正式分帳號／場次 migration、加密日誌、房內設定與權限等驗收。此功能版不代表 M1／M2 完成，不建立 milestone tag。

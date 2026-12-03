@@ -14,13 +14,18 @@ test('native archive verification rejects wrong builds and corruption before ext
     const dir = mkdtempSync(join(tmpdir(), 'oclr-verify-test-'))
     const commit = 'a'.repeat(40), version = '0.7.0'
     const filename = `OCLR-IRC-${version}-${label}-${arch}-${commit.slice(0, 7)}${ext}`
-    const installer = distribution(version, commit, label, arch).installer
-    const metadata = { commit, version, platform: label, arch, installer }
+    const { installer, appImage } = distribution(version, commit, label, arch)
+    const metadata = { commit, version, platform: label, arch, installer, ...(appImage ? { appImage } : {}) }
     try {
-      writeFileSync(join(dir, filename), 'synthetic')
       writeFileSync(join(dir, 'build-info.json'), JSON.stringify(metadata))
-      if (installer) writeFileSync(join(dir, installer.file), 'synthetic installer')
-      writeFileSync(join(dir, 'SHA256SUMS.txt'), `${createHash('sha256').update('synthetic').digest('hex')}  ${filename}\n` + (installer ? `${createHash('sha256').update('synthetic installer').digest('hex')}  ${installer.file}\n` : ''))
+      const entries = [[filename, 'synthetic'], [installer.file, 'synthetic installer']]
+      if (appImage) entries.push([appImage, 'synthetic AppImage'])
+      const sums = []
+      for (const [file, contents] of entries) {
+        writeFileSync(join(dir, file), contents)
+        sums.push(`${createHash('sha256').update(contents).digest('hex')}  ${file}`)
+      }
+      writeFileSync(join(dir, 'SHA256SUMS.txt'), sums.join('\n') + '\n')
       assert.equal((await verifyIdentity(dir, platform, arch, commit, version)).filename, filename)
       await assert.rejects(verifyIdentity(dir, platform, arch, 'b'.repeat(40), version), /identity/)
       await assert.rejects(verifyIdentity(dir, platform, arch, '', version), /identity/)

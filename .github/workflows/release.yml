@@ -134,6 +134,7 @@ jobs:
             --title "OCLR IRC $RELEASE_TAG" \
             --notes-file release-assets/RELEASE_NOTES.md \
             release-assets/*.zip release-assets/*.tar.gz release-assets/*.exe release-assets/*.dmg \
+            release-assets/*.rpm release-assets/*.AppImage \
             release-assets/SHA256SUMS.txt release-assets/build-info.json "${update_assets[@]}"
           gh release edit "$RELEASE_TAG" --draft=false --prerelease="$prerelease" --latest="$latest"
           echo "### Published OCLR IRC $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
