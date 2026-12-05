@@ -45,7 +45,8 @@ test('recovery preserves tabs/history but invalidates epochs and leaves settings
   try {
     await login(f.session); await join(f.session)
     const old = target(f.session)
-    f.session.chat({ ...old, text: 'send once' }); await until(() => f.sent.includes('PRIVMSG #mp_9 :send once'))
+    assert.equal((await f.session.chatBatch({ ...old, text: 'send once' })).ok, true)
+    await until(() => f.sent.includes('PRIVMSG #mp_9 :send once'))
     f.peer().destroy()
     await until(() => f.session.state.connection === 'reconnecting')
     assert.equal(f.session.state.room?.binding, 'unknown')
