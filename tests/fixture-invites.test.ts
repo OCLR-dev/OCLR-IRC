@@ -40,7 +40,6 @@ async function fixture() {
   irc.join('9')
   const target = () => ({roomId: 9, roomEpoch: irc.state.room!.epoch})
   await until(() => irc.state.room?.joined === true)
-  irc.requestQuery({...target(),kind:'settings'})
   await until(() => irc.relayReady(target(), '!mp invite #900000011'))
   const controller = new FixtureInvites(oclr as unknown as OclrSession, irc, relay as unknown as OclrRelay)
   const input = () => ({...target(), previewId: state.previewId, teamId: state.panel.workspace.teams[0].id, osuId: state.panel.workspace.teams[0].members[0].osuId})
@@ -60,7 +59,9 @@ test('fixture invite rereads its source, previews one fixed player and sends onc
     assert.equal(f.reads(), 2)
     assert.equal(f.irc.state.operations?.records.at(-1)?.source, 'oclr')
     assert.equal(f.irc.state.operations?.records.at(-1)?.state, 'awaiting')
-    assert.equal(f.saved.length, 0); assert.equal(f.irc.state.room?.players, 0)
+    assert.equal(f.saved.length, 0)
+    assert.equal(f.irc.state.room?.players, null)
+    assert.equal(f.sent.some(line => line.endsWith(':!mp settings')), false)
   } finally {await f.close()}
 })
 test('queued refresh completes before fixture invite preview, so confirmation still dispatches once', async () => {

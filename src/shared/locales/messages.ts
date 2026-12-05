@@ -2189,13 +2189,13 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
     "zh-Hans": "场次面板尚未取得有效资料，请刷新场次后再连接。",
     "en": "The fixture panel has no current valid data. Refresh it before connecting."
   },
-  "請在 IRC 選取已加入的比賽房間，並讀取完整設定與裁判名單後再連接。": {
-    "zh-Hans": "请在 IRC 选取已加入的比赛房间，并读取完整设置与裁判名单后再连接。",
-    "en": "Select a joined match room in IRC and read its complete settings and referee list before connecting."
+  "請在 IRC 選取已加入的比賽房間，並確認你在裁判名單中。": {
+    "zh-Hans": "请在 IRC 选取已加入的比赛房间，并确认你在裁判名单中。",
+    "en": "Select a joined match room in IRC and verify that you are on its referee list."
   },
-  "請先登入相同 osu! 帳號，選擇 OCLR 場次，並在 IRC 加入房間、讀取設定與裁判名單。": {
-    "zh-Hans": "请先登入相同 osu! 帐号，选择 OCLR 场次，并在 IRC 加入房间、读取设置与裁判名单。",
-    "en": "Log in with the same osu! account, select an OCLR fixture, join its IRC room, and query settings and referees first."
+  "請使用相同 osu! 帳號登入、選擇 OCLR 場次，並連接目前房間的網站 IRC。": {
+    "zh-Hans": "请使用相同 osu! 帐号登录、选择 OCLR 场次，并连接当前房间的网站 IRC。",
+    "en": "Log in with the same osu! account, select an OCLR fixture, and connect website IRC for the current room."
   },
   "請先選取並核對比賽房間。": {
     "zh-Hans": "请先选取并核对比赛房间。",
