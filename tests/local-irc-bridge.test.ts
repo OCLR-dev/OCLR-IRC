@@ -165,11 +165,11 @@ test(
     assert.equal((await submit(body)).ok, true)
     assert.equal((await submit(body)).view.commands.length, 1)
     assert.equal((await submit({ ...body, text: '!mp abort' })).ok, false)
-    const tick = (sequence: number, receipts: unknown[] = []) =>
+    const tick = (sequence: number, receipts: unknown[] = [], messages: unknown[] = []) =>
       bridge.request(fixtureId, {
         action: 'sync',
         sequence,
-        projection: { status: 'connected', messages: [] },
+        projection: { status: 'connected', messages },
         receipts,
       })
     const sent = (await tick(1)).value.data.command!
@@ -221,6 +221,39 @@ test(
       false,
     )
     assert.deepEqual(reads, [])
+
+    state.panel = panelSchema.parse(exhibitionPanel(false, true)).data
+    const start = { action: 'queue', text: '!mp start 10', requestKey: randomUUID() }
+    assert.equal((await submit(start)).ok, true)
+    const startCommand = (await tick(5)).value.data.command!
+    assert.equal(startCommand.text, start.text)
+    bridge.markWritten(startCommand.id)
+    const line = (id: string, sender: string, text: string) =>
+      ({ id, sender, text, at: new Date().toISOString() })
+    const transcript = [
+      line('1', subject.username, start.text),
+      line('2', 'BanchoBot', 'Match starts in 5 seconds'),
+    ]
+    await tick(6, [{ commandId: startCommand.id, status: 'sent' }], transcript)
+    assert.equal((await submit(start)).view.commands.at(-1).status, 'sent')
+    transcript.push(
+      line('3', 'BanchoBot', 'Match starts in 10 seconds'),
+      line('4', 'BanchoBot', 'Queued the match to start in 10 seconds'),
+    )
+    assert.equal((await tick(7, [], transcript)).value.data.command, null)
+    const scheduled = (await submit(start)).view.commands.at(-1)
+    assert.equal(scheduled.status, 'confirmed')
+    assert.equal(scheduled.start, undefined, 'a countdown alone cannot record the attempt')
+    transcript.push(line('5', 'BanchoBot', 'Good luck, have fun!'))
+    await tick(8, [], transcript)
+    assert.equal((await submit(start)).view.commands.at(-1).start, undefined)
+    transcript.push(line('6', 'BanchoBot', 'The match has started!'))
+    await tick(9, [], transcript)
+    assert.equal((await submit(start)).view.commands.at(-1).start, undefined)
+    transcript.push(line('7', 'BanchoBot', 'Beatmap: https://osu.ppy.sh/b/900000101 Synthetic'))
+    await tick(10, [], transcript)
+    assert.equal((await submit(start)).view.commands.at(-1).start.pickId, id(402))
+
     state.panel.workspace.projection.complete = true
     const close = {
       action: 'queue',
@@ -228,11 +261,11 @@ test(
       text: '!mp close',
     }
     assert.equal((await submit(close)).ok, true)
-    const closing = (await tick(5)).value.data.command!
+    const closing = (await tick(11)).value.data.command!
     bridge.markWritten(closing.id)
     await bridge.request(fixtureId, {
       action: 'sync',
-      sequence: 6,
+      sequence: 12,
       projection: { status: 'disconnected', messages: [] },
       receipts: [
         { commandId: closing.id, status: 'unknown', reason: 'target_changed' },

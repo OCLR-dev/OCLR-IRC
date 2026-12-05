@@ -22,8 +22,8 @@ export function relayCommand(value: unknown): string {
 export function relayReply(command: string, text: string): 'confirmed' | 'failed' | null {
   if (/^(?:You (?:are not|must be)|Invalid |Failed to |User not found|No user found|Beatmap not found|The beatmap could not be found)/i.test(text)) return 'failed'
   if (confirmsSettings(command, text) || confirmsMods(command, text)) return 'confirmed'
-  const timer = /^!mp timer ([1-9]\d{0,3})$/.exec(command)
-  if (timer && confirmsCountdown('timer', Number(timer[1]), text)) return 'confirmed'
+  const countdown = /^!mp (timer|start) ([1-9]\d{0,3})$/.exec(command)
+  if (countdown && confirmsCountdown(countdown[1] === 'start' ? 'start' : 'timer', Number(countdown[2]), text)) return 'confirmed'
   const addref = /^!mp addref ([A-Za-z0-9_\[\]-]{1,50})$/.exec(command)
   const added = /^Added (.+) to the match referees\.?$/.exec(text)
   if (samePlayer(addref?.[1], added?.[1])) return 'confirmed'
@@ -59,8 +59,6 @@ function confirmsCountdown(kind: CountdownEvent['kind'], seconds: number, reply:
 export function confirmsCommandReply(command: string, reply: string): boolean {
   if (relayReply(command, reply) === 'confirmed') return true
   if (command === '!mp start') return /^The match has started[!.]?$/.test(reply)
-  const start = /^!mp start ([1-9]\d{0,3})$/.exec(command)
-  if (start) return confirmsCountdown('start', Number(start[1]), reply)
   const invite = /^!mp invite ([A-Za-z0-9_\[\]-]{1,50})$/.exec(command)
   const invited = /^Invited (.+) to the room\.?$/.exec(reply)
   return samePlayer(invite?.[1], invited?.[1])

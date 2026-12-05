@@ -67,6 +67,30 @@ test('only exact supported Bancho reply confirms, never an unrelated map or sock
   ]) assert.equal(relayReply('!mp map 75', text), null, text)
   assert.equal(relayReply('!mp map 75', 'Beatmap changed to: Song (https://osu.ppy.sh/beatmaps/75)'), 'confirmed')
   assert.equal(relayReply('!mp start 5', 'Started the match'), null)
+  assert.equal(relayReply('!mp start 10', 'Queued the match to start in 10 seconds'), 'confirmed')
+  assert.equal(relayReply('!mp start 10', 'Match starts in 5 seconds'), null)
+  assert.equal(relayReply('!mp start 10', 'Countdown ends in 10 seconds'), null)
+  assert.equal(relayReply('!mp start 10', 'The match has started!'), null)
+})
+test('relay confirms the requested start countdown once from BanchoBot in the bound room', async () => {
+  const f = harness()
+  try {
+    await f.relay.start()
+    f.command({id: id(191), text: '!mp start 10', target: '#mp_123'})
+    await until(() => f.writes.length === 1)
+    const text = 'Match starts in 10 seconds'
+    f.irc.emit('message', {roomId: 999, roomEpoch: 1, message: {id: 1, kind: 'bot', sender: 'BanchoBot', text}})
+    f.irc.emit('message', {roomId: 123, roomEpoch: 1, message: {id: 2, kind: 'chat', sender: 'Player', text}})
+    f.irc.emit('message', {roomId: 123, roomEpoch: 1, message: {id: 3, kind: 'bot', sender: 'BanchoBot', text: 'Match starts in 5 seconds'}})
+    assert.equal(f.requests.some(r => r.receipts?.some((v: any) => v.status === 'confirmed')), false)
+    f.irc.emit('message', {roomId: 123, roomEpoch: 1, message: {id: 4, kind: 'bot', sender: 'BanchoBot', text}})
+    f.irc.emit('message', {roomId: 123, roomEpoch: 1, message: {id: 5, kind: 'bot', sender: 'BanchoBot', text: 'Queued the match to start in 10 seconds'}})
+    await until(() => f.requests.some(r => r.receipts?.some((v: any) => v.status === 'confirmed')))
+    const receipts = f.requests.flatMap(r => r.receipts ?? [])
+    assert.deepEqual(receipts.map(r => r.status), ['sent', 'confirmed'])
+    assert.deepEqual(receipts[1].evidence, {sender: 'BanchoBot', target: '#mp_123', text})
+    assert.equal(f.writes.length, 1)
+  } finally { await f.relay.stop() }
 })
 test('relay binds explicitly, sends once, projects only bound room and correlates bot evidence', async () => {
   const f = harness(); try {

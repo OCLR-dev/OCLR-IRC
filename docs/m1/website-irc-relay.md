@@ -39,7 +39,9 @@
 
 本機以 IRC 加入狀態、房號與裁判名單核對網站綁定及轉送。未讀取或已過期的設定無須補查。若已知 History 與房號不符，會拒絕派送。若裁判已手動發出查詢，轉送沿用既有 IRC 佇列及節流。只接受 `map/set/invite/addref/timer/start/abort/aborttimer/mods/close` 的有限語法。已知遊戲進行中或有開賽倒數時，仍阻擋會與比賽衝突的房間操作。開賽前仍由裁判核對玩家、地圖與 Mods。`addref` 的房主限制由 Bancho 執行。
 
-目前只有含相同 beatmap ID 的後續 BanchoBot `Beatmap changed to:` 回覆，以及明確 abort/aborttimer 回覆會自動標記 confirmed；其他命令的真實回覆仍投影到網站，但不猜測成功。相同房間之外、非 BanchoBot、早於送出的訊息不能確認。地圖回覆作為 BP 確認證據由網站再次核對，不直接發布賽果。
+帶秒數的 `!mp start` 以同房 BanchoBot 的 `Match starts in …` 或 `Queued the match to start in …` 核對原要求的倒數長度。相符回覆確認倒數已排定。需要寫入賽事嘗試時，仍要等 `The match has started!` 和相符譜面證據。
+
+轉送以指令支援的 BanchoBot 回覆確認結果，包含相符的譜面、Mods、房間設定、倒數及中止回覆。只有同房間且晚於送出的可信訊息可作確認。地圖回覆作為 BP 確認證據由網站再次核對。
 
 ## 驗證範圍
 
