@@ -76,6 +76,7 @@ async function main() {
   assert.equal(settings.preferences.chatSendShortcut, restart ? 'modifier-enter' : 'enter')
   assert.equal(settings.preferences.foldBanchoQueries, !restart)
   assert.equal(settings.preferences.notifyPlayersReady, true)
+  assert.equal(settings.preferences.notifyMatchStarted, true)
   assert.equal(settings.preferences.notifyMatchFinished, !restart)
   assert.equal(settings.preferences.notifyOnlyInBackground, restart)
   assert.deepEqual(settings.preferences.networkProxy, restart ? savedProxy : { mode: 'direct' })
@@ -302,7 +303,7 @@ async function main() {
     async function checkNotifications(marker, expected) {
       const before = notifications.length
       const room = '#mp_900000008'
-      peer.write(`:BanchoBot PRIVMSG ${room} :All players are ready\n:BanchoBot PRIVMSG ${room} :The match has finished!\n:Player PRIVMSG ${room} :${marker}\n`)
+      peer.write(`:BanchoBot PRIVMSG ${room} :All players are ready\n:BanchoBot PRIVMSG ${room} :Good luck, have fun!\n:BanchoBot PRIVMSG ${room} :The match has finished!\n:Player PRIVMSG ${room} :${marker}\n`)
       await until(() => js(`(async () => (await window.oclr.snapshot()).messages.some(message => message.text === ${JSON.stringify(marker)}))()`))
       assert.deepEqual(notifications.slice(before), expected)
     }
@@ -315,10 +316,10 @@ async function main() {
     finally { window.isFocused = isFocused }
     window.hide()
     await until(() => !window.isVisible())
-    await checkNotifications('background ready notification', ['All players are ready'])
-    assert.equal((await updateSettings({notifyPlayersReady: false, notifyMatchFinished: true})).ok, true)
-    await checkNotifications('background finish notification', ['The match has finished'])
-    assert.equal((await updateSettings({notifyPlayersReady: true, notifyMatchFinished: false})).ok, true)
+    await checkNotifications('background ready and start notifications', ['All players are ready', 'The match has started'])
+    assert.equal((await updateSettings({notifyPlayersReady: false, notifyMatchStarted: false, notifyMatchFinished: true})).ok, true)
+    await checkNotifications('background finish notification', ['The map has finished'])
+    assert.equal((await updateSettings({notifyPlayersReady: true, notifyMatchStarted: true, notifyMatchFinished: false})).ok, true)
     window.show()
 
     assert.equal((await updateSettings({networkProxy: {mode: 'http', host: 'http://127.0.0.1', port: 8080}})).ok, false)
@@ -357,7 +358,7 @@ async function main() {
     assert.deepEqual(saved.preferences, {
       closeToBackground: false, language: 'en', restoreIrcLogin: false, autoRefreshOclr: false,
       chatFontSize: 24, chatFontFamily: 'monospace', chatTimestamp: 'minutes', chatSendShortcut: 'modifier-enter', foldBanchoQueries: false,
-      notifyPlayersReady: true, notifyMatchFinished: false, notifyOnlyInBackground: true, networkProxy: savedProxy
+      notifyPlayersReady: true, notifyMatchStarted: true, notifyMatchFinished: false, notifyOnlyInBackground: true, networkProxy: savedProxy
     })
   })
   app.on('will-quit', () => {

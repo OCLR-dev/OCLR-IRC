@@ -2,11 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { ContextReader } from './context-reader.ts'
 import { checkContext } from './context-gate.ts'
 import type { ContextLocalEvidence } from './context-gate.ts'
-import type { Snapshot, RoomTarget } from '../shared/types.ts'
+import type { Snapshot } from '../shared/types.ts'
 interface CreationPort {
   readonly state:Snapshot; readonly sessionGeneration:number
   createWebsiteRoom(input:{name:string;requestId:string;reviewed:boolean},onDispatch?:()=>void):void
-  relayRefresh(target:RoomTarget):void
   on(event:'state',listener:()=>void):unknown
   off(event:'state',listener:()=>void):unknown
 }
@@ -25,7 +24,6 @@ export class FixtureCreation {
   private source:Source|null=null
   private sourceScope=''
   private pending:{requestId:string;generation:number;seenAwaiting:boolean}|null=null
-  private refreshed=false
   constructor(reader:ContextReader,irc:CreationPort,evidence:()=>ContextLocalEvidence,privateRoom:(roomId:number)=>void,now=()=>performance.now()){
     this.reader=reader;this.irc=irc;this.evidence=evidence;this.privateRoom=privateRoom;this.now=now;irc.on('state',this.observe)
   }
@@ -54,7 +52,7 @@ export class FixtureCreation {
     const context=await this.reader.preflight('create_lobby')
     const gate=checkContext(context,'create_lobby',this.local())
     if(this.closed||generation!==this.prepareGeneration||!gate.allowed||gate.fingerprint!==preview.fingerprint||preview.scope!==this.scope()||this.now()>=preview.deadline||this.irc.state.creation.requestId!==preview.requestId)throw new Error('場次、權限或開房狀態已變更，請重新核對。')
-    this.source={fixtureId:context.fixture.id,subjectId:context.viewer.osuId,status:'awaiting',roomId:null};this.sourceScope=preview.scope;this.refreshed=false
+    this.source={fixtureId:context.fixture.id,subjectId:context.viewer.osuId,status:'awaiting',roomId:null};this.sourceScope=preview.scope
     let dispatched=false
     try{this.irc.createWebsiteRoom({name:preview.value.name,requestId:preview.requestId,reviewed:true},()=>{
       dispatched=true;this.pending={requestId:preview.requestId,generation:this.irc.sessionGeneration,seenAwaiting:true}
@@ -74,10 +72,6 @@ export class FixtureCreation {
         try{this.privateRoom(state.creation.roomId)}catch{if(this.source)this.source.status='unknown';return}
         if(this.source){this.source.roomId=state.creation.roomId;this.source.status=state.creation.status==='created'?'created':'unknown'}
       }else if(state.creation.status==='unknown'||state.creation.status==='blocked'){if(this.source)this.source.status='unknown';this.pending=null}
-    }
-    if(this.source?.status==='created'&&!this.refreshed&&state.room?.id===this.source.roomId&&state.room.joined){
-      this.refreshed=true
-      try{this.irc.relayRefresh({roomId:state.room.id,roomEpoch:state.room.epoch})}catch{this.source.status='unknown'}
     }
   }
   cancelPreview(){this.preview=null;this.prepareGeneration++}

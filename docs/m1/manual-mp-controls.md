@@ -25,7 +25,7 @@
 - 非 abort 操作阻擋已觀測到 playing 的房間；start 阻擋空房。settings 不能完整證明即時遊戲階段，因此未知狀態仍需裁判人工核對，不宣稱自動檢查出賽名單或比賽政策。
 - Main 一次只保留一個預覽，綁定房間物件、完整房間快照、隨機 token 和 10 秒單調時鐘期限。執行仍受 settings 較早的到期限制。
 - 每次執行嘗試先消耗 token，再驗證與寫入；雙擊、舊 token、錯誤 epoch、未確認、狀態改變或斷線都不能重用。同時建立新預覽會取代舊預覽；切換房間或斷線清除預覽。
-- 改變房間設定的操作會將 settings 標為 stale，並合併後續查詢。倒數、取消倒數、邀請與新增裁判沿用仍有效的 settings。開賽與中止等 BanchoBot 確認階段變更後才觸發自動查詢。沒有離線佇列、重連重送、timer 重試或自動重放。
+- 改變房間設定的操作會將 settings 標為 stale，需手動讀取才更新快照。倒數、取消倒數、邀請與新增裁判沿用仍有效的 settings。沒有離線佇列、重連重送、timer 重試或自動重放。
 - 命令在既有記憶體聊天中標記「未確認送達」，原始 BanchoBot 回覆照常呈現。尚無操作 ID／可靠回覆關聯，不做成功 ACK 推斷。程式重啟不還原手動意圖；完整持久化操作日誌仍屬 LOG-01 待辦。
 - OCLR 原生面板仍只預覽／複製，不開放由 panel 執行。正式 context、allowedIntents、出賽陣容、圖池與直播政策 gate 保留在後續整合工作。
 
@@ -58,7 +58,7 @@ Electron 測試透過真實 Main／sandboxed preload／renderer 和本機模擬 
 
 ### 開賽狀態與剩餘時間（#11，2026-10-30）
 
-收到同一已加入房間的 BanchoBot `The match has started!` 才顯示「進行中 · In progress」，並經既有節流佇列自動讀取一次 settings，更新玩家槽位狀態。重新查詢保持已確認比賽階段；結束／中止回覆切回未進行，斷線／離房使觀測失效。僅倒數或本機 start 寫入不表示已開賽。
+收到同一已加入房間的 BanchoBot `The match has started!` 才顯示「進行中 · In progress」。手動重新查詢會更新玩家槽位，並保留已確認比賽階段。結束或中止回覆切回未進行，斷線或離房使觀測失效。
 
 Main 從固定官方 `https://osu.ppy.sh/osu/{beatmapId}` 讀取公開譜面（無憑證、8 秒期限、2 MB 上限、拒絕 redirect），驗證 BeatmapID，按最後物件結束時間估算 osu!standard 譜面時長，涵蓋 slider repeats／SV 與 spinner；其他 ruleset 保持未知。資料只用於顯示，不參與操作授權。晚到資料核對房間 epoch／連線 generation／目前地圖。官方格式參考：https://osu.ppy.sh/wiki/en/Client/File_formats/osu_(file_format)。
 

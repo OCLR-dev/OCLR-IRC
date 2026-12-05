@@ -105,6 +105,8 @@ async function main() {
   assert.equal((await js('window.oclr.website.stopRelay()')).ok, true)
   peer.write(`:BanchoBot PRIVMSG ${username} :Created the tournament match https://osu.ppy.sh/mp/${roomId} ${name}\n`)
   await until(() => js(`(async () => (await window.oclr.snapshot()).room?.referee === 'listed')()`))
+  assert.equal((await js('(async () => {const {room}=await window.oclr.snapshot(); return window.oclr.query({roomId:room.id,roomEpoch:room.epoch,kind:"settings"})})()')).ok, true)
+  await until(() => js('window.oclr.snapshot().then(s => s.room?.binding === "verified" && !s.pending)'))
   await js('document.querySelector("nav [data-page=room]").click()')
   await until(() => js('Boolean(document.querySelector(".room-inspector") && document.querySelector(".composer"))'))
   assert.equal((await js('window.oclr.website.snapshot()')).relay.status, 'off')

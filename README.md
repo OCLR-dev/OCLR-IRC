@@ -12,9 +12,11 @@ OCLR IRC 是 osu! Chinese League Rookie（OCLR）裁判使用的桌面 IRC 客�
 
 1. [下載最新正式版](https://github.com/OCLR-dev/OCLR-IRC/releases/latest)，選擇 Windows x64、macOS（Apple Silicon）或 Linux x64（RPM、AppImage、tar.gz）版本。
 2. 在「裁判工作臺」用 osu! 使用者名稱和 **IRC 專用密碼**登入。密碼可從 [osu! 帳號設定](https://osu.ppy.sh/home/account/edit)取得。
-3. 按「開啟 IRC 聊天」建立或加入比賽房間。若要與 OCLR 網站同步，請另行在瀏覽器授權，選擇獲派場次，待帳號名稱核對相符後按「連接網站 IRC」。房間設定暫時讀取失敗時，程式會自動重查，再送出指令。
+3. 按「開啟 IRC 聊天」建立或加入比賽房間，按齒輪「讀取設定」確認目前的房間狀態。若要與 OCLR 網站同步，請另行在瀏覽器授權，選擇獲派場次，待帳號名稱核對相符後按「連接網站 IRC」。
 
 在聊天室輸入支援核對的 `!mp` 指令後，收到相符的 BanchoBot 回覆時，原指令會標示「執行結果已核對」。[支援的指令](docs/m1/manual-mp-controls.md#聊天與操作狀態2026-10-30)
+
+逐步套用譜面與 Mods 時，桌面會直接核對 BanchoBot 的換圖與 Mods 回覆。桌面通知可分別開關全員就緒、比賽開始和譜面結束。
 
 ## 文件
 

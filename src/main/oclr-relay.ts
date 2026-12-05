@@ -309,18 +309,10 @@ export class OclrRelay {
   }
   private async waitForRoom(target: {roomId: number; roomEpoch: number}, generation: number, command?: string) {
     const started = performance.now()
-    let nextRead = started + 1100 // Let the normal IRC throttle clear before requesting settings.
-    let reads = 0
     while (generation === this.generation && this.pairingReady() && this.sameRoom(this.irc.state)) {
       const ready = command ? this.irc.relayReady(target, command) : this.irc.relayNoticeReady(target)
       if (ready) return
-      const now = performance.now()
-      if (now - started >= 21000) break
-      if (reads < 2 && now >= nextRead) {
-        this.irc.relayRefresh(target)
-        reads++
-        nextRead = now + 10000 // Allow an eight-second settings query and the IRC throttle to finish.
-      }
+      if (performance.now() - started >= 21000) break
       await new Promise(resolve => setTimeout(resolve, 50))
     }
     throw new Error('Local room checks failed')

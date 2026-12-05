@@ -109,17 +109,19 @@ app.whenReady().then(() => {
   oclr.setAutoRefresh(preferences.get().autoRefreshOclr)
   let secureStorageAvailable = false, settingsGeneration = 0
   const settingsSnapshot = () => ({ preferences: preferences.get(), locale: resolveLocale(preferences.get().language, app.getPreferredSystemLanguages()), version: app.getVersion(), platform: process.platform, secureStorageAvailable })
-  const roomNotificationTitles = {
-    ready: { en: 'All players are ready', 'zh-Hans': '所有玩家已准备就绪', 'zh-Hant': '所有玩家已準備就緒' },
-    finished: { en: 'The match has finished', 'zh-Hans': '本局比赛已结束', 'zh-Hant': '本局比賽已結束' }
-  }
-  irc.on('room-notification', (kind: keyof typeof roomNotificationTitles, channel: string) => {
+  const roomNotifications = {
+    ready: { preference: 'notifyPlayersReady', en: 'All players are ready', 'zh-Hans': '所有玩家已准备就绪', 'zh-Hant': '所有玩家已準備就緒' },
+    started: { preference: 'notifyMatchStarted', en: 'The match has started', 'zh-Hans': '比赛已开始', 'zh-Hant': '比賽已開始' },
+    finished: { preference: 'notifyMatchFinished', en: 'The map has finished', 'zh-Hans': '本张谱面已结束', 'zh-Hant': '本張譜面已結束' }
+  } as const
+  irc.on('room-notification', (kind: keyof typeof roomNotifications, channel: string) => {
     try {
       const { preferences: prefs, locale } = settingsSnapshot()
-      if (!(kind === 'ready' ? prefs.notifyPlayersReady : prefs.notifyMatchFinished)) return
+      const notification = roomNotifications[kind]
+      if (!prefs[notification.preference]) return
       if (prefs.notifyOnlyInBackground && window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()) return
       if (!Notification.isSupported()) return
-      new Notification({ title: roomNotificationTitles[kind][locale], body: channel }).show()
+      new Notification({ title: notification[locale], body: channel }).show()
     } catch { /* A notification failure must not interrupt IRC processing. */ }
   })
   let lastLocale = settingsSnapshot().locale

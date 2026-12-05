@@ -31,8 +31,7 @@ async function fixture(mode = 'success') {
   session.login({ username: 'Example', password: 'SYNTHETIC_ONLY' }); await until(() => session.state.connection === 'online')
   session.join('9'); await until(() => Boolean(session.state.room?.joined)); await pause(20)
   const target = () => ({ roomId: 9, roomEpoch: session.state.room!.epoch })
-  session.query({ ...target(), kind: 'settings' }); await until(() => mode === 'mapless' ? session.state.room?.syncState === 'partial' : session.state.room?.syncState === 'complete'); await pause(20)
-  session.query({ ...target(), kind: 'listrefs' }); await until(() => session.state.room?.referee === 'listed'); await pause(20)
+  session.requestQuery({ ...target(), kind: 'settings' }); await until(() => session.relayReady(target(), '!mp timer 30'))
   return { session, sent, target, peer: () => peer, async close() { session.logout(); for (const socket of sockets) socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())) } }
 }
 
@@ -47,7 +46,7 @@ test('queued room refresh fences readiness until both reads and shared throttle 
   try {
     assert.equal(f.session.relayReady(f.target(), '!mp invite New_Player'), true)
     const priorReads = f.sent.filter(line => line.endsWith(':!mp settings')).length
-    f.session.relayRefresh(f.target())
+    f.session.requestQuery({...f.target(),kind:'settings'})
     // The queued timer has not run yet: the old snapshot is still fresh, but it
     // cannot be used for a preview which the imminent refresh would invalidate.
     assert.equal(f.session.relayReady(f.target(), '!mp invite New_Player'), false)

@@ -23,6 +23,7 @@ export interface AppPreferences {
   chatSendShortcut: ChatSendShortcut
   foldBanchoQueries: boolean
   notifyPlayersReady: boolean
+  notifyMatchStarted: boolean
   notifyMatchFinished: boolean
   notifyOnlyInBackground: boolean
   networkProxy: NetworkProxy
@@ -31,7 +32,7 @@ export interface AppSettings { preferences: AppPreferences; locale: AppLocale; v
 export const DEFAULT_PREFERENCES: AppPreferences = {
   closeToBackground: true, language: 'system', restoreIrcLogin: false, autoRefreshOclr: true,
   chatFontSize: 12, chatFontFamily: 'default', chatTimestamp: 'seconds', chatSendShortcut: 'enter', foldBanchoQueries: true,
-  notifyPlayersReady: true, notifyMatchFinished: true, notifyOnlyInBackground: false, networkProxy: { mode: 'direct' }
+  notifyPlayersReady: true, notifyMatchStarted: true, notifyMatchFinished: true, notifyOnlyInBackground: false, networkProxy: { mode: 'direct' }
 }
 export function preferencesInput(value: unknown): AppPreferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('無效的設定。')
@@ -43,13 +44,13 @@ export function preferencesInput(value: unknown): AppPreferences {
     || !CHAT_FONT_FAMILIES.includes(data.chatFontFamily as ChatFontFamily) || !CHAT_TIMESTAMPS.includes(data.chatTimestamp as ChatTimestamp)
     || !CHAT_SEND_SHORTCUTS.includes(data.chatSendShortcut as ChatSendShortcut)
     || typeof data.foldBanchoQueries !== 'boolean'
-    || typeof data.notifyPlayersReady !== 'boolean' || typeof data.notifyMatchFinished !== 'boolean'
+    || typeof data.notifyPlayersReady !== 'boolean' || typeof data.notifyMatchStarted !== 'boolean' || typeof data.notifyMatchFinished !== 'boolean'
     || typeof data.notifyOnlyInBackground !== 'boolean') throw new Error('無效的設定。')
   return {
     closeToBackground: data.closeToBackground, language: data.language as LanguagePreference, restoreIrcLogin: data.restoreIrcLogin, autoRefreshOclr: data.autoRefreshOclr,
     chatFontSize: data.chatFontSize as ChatFontSize, chatFontFamily: data.chatFontFamily as ChatFontFamily, chatTimestamp: data.chatTimestamp as ChatTimestamp,
     chatSendShortcut: data.chatSendShortcut as ChatSendShortcut, foldBanchoQueries: data.foldBanchoQueries,
-    notifyPlayersReady: data.notifyPlayersReady, notifyMatchFinished: data.notifyMatchFinished, notifyOnlyInBackground: data.notifyOnlyInBackground,
+    notifyPlayersReady: data.notifyPlayersReady, notifyMatchStarted: data.notifyMatchStarted, notifyMatchFinished: data.notifyMatchFinished, notifyOnlyInBackground: data.notifyOnlyInBackground,
     networkProxy: networkProxyInput(data.networkProxy)
   }
 }

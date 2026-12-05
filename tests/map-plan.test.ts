@@ -29,8 +29,12 @@ async function fixture(mode = 'success') {
       if (line.includes(':!mp map ')) {
         if (mode !== 'wrong-map') map = line.split(' ').at(-1)!
         if (mode === 'disconnect') { socket.destroy(); continue }
+        if (mode !== 'timeout') socket.write(`:BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/${map} Synthetic\n`)
       }
-      if (line.includes(':!mp mods ') && mode !== 'wrong-mods') mods = line.split(':!mp mods ')[1]
+      if (line.includes(':!mp mods ')) {
+        if (mode !== 'wrong-mods') mods = line.split(':!mp mods ')[1]
+        socket.write(`:BanchoBot PRIVMSG #mp_9 :${mods === 'None' ? 'Disabled all mods' : 'Enabled Hidden'}, disabled FreeMod\n`)
+      }
       if (line.endsWith(':!mp settings') && !(mode === 'timeout' && map === '456')) socket.write([
         'Room name: Synthetic, History: https://osu.ppy.sh/mp/9', `Beatmap: https://osu.ppy.sh/b/${map} Synthetic`, 'Team mode: TeamVs, Win condition: ScoreV2', `Active mods: ${mods}`, 'Players: 1', 'Slot 1 Ready https://osu.ppy.sh/u/101 Synthetic [Host / Team Red]'
       ].map(body => `:BanchoBot PRIVMSG #mp_9 :${body}\n`).join(''))
@@ -42,13 +46,15 @@ async function fixture(mode = 'success') {
   session.login({ username: 'Example', password: 'SYNTHETIC_ONLY' }); await until(() => session.state.connection === 'online')
   session.join('9'); await until(() => Boolean(session.state.room?.joined)); await pause(20)
   const target = () => ({ roomId: 9, roomEpoch: session.state.room!.epoch })
-  session.query({ ...target(), kind: 'settings' }); await until(() => session.state.room?.syncState === 'complete'); await pause(20)
-  session.query({ ...target(), kind: 'listrefs' }); await until(() => session.state.room?.referee === 'listed'); await pause(20)
+  const refresh = async () => {
+    session.requestQuery({ ...target(), kind: 'settings' }); await until(() => session.relayReady(target(), '!mp timer 30'))
+  }
+  await refresh()
   const start = (p = profile, individualReviewed = false) => {
     const preview = session.previewProfile({ ...target(), profile: p })
     session.executeProfile({ ...target(), token: preview.token, reviewed: true, individualReviewed }); return preview
   }
-  return { session, sent, start, target, peer: () => peer, async close() { session.logout(); for (const socket of sockets) socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())) } }
+  return { session, sent, start, target, refresh, peer: () => peer, async close() { session.logout(); for (const socket of sockets) socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())) } }
 }
 
 test('manual profiles preserve optional NF, reject conflicting or unknown policy and require explicit ruleset', () => {
@@ -56,7 +62,7 @@ test('manual profiles preserve optional NF, reject conflicting or unknown policy
   assert.deepEqual(profileCommands(mapProfile({ ...profile, roomMods: ['NF'], freemod: true, individualModsPolicy: 'manual' })), ['!mp map 456', '!mp mods NF Freemod'])
   for (const bad of [{ roomMods: ['DT', 'HT'] }, { freemod: true }, { individualModsPolicy: 'unknown' }, { ruleset: 0 }, { revision: '' }, { beatmapId: '4\nQUIT' }, { roomMods: ['Freemod'] }]) assert.throws(() => mapProfile({ ...profile, ...bad }))
 })
-test('map then mods execute once with new query-scoped observations; duplicate execution and other mutations are blocked', async () => {
+test('map then mods use direct BanchoBot replies without settings reads and still require a fresh snapshot for Start', async () => {
   const f = await fixture()
   try {
     const preview = f.start()
@@ -65,8 +71,11 @@ test('map then mods execute once with new query-scoped observations; duplicate e
     assert.deepEqual(f.session.state.mapPlan!.steps.map(s => s.state), ['observed', 'observed'])
     assert.deepEqual(f.sent.filter(s => /:!mp (map|mods) /.test(s)), ['PRIVMSG #mp_9 :!mp map 456', 'PRIVMSG #mp_9 :!mp mods HD'])
     const mapIndex = f.sent.indexOf('PRIVMSG #mp_9 :!mp map 456'), modsIndex = f.sent.indexOf('PRIVMSG #mp_9 :!mp mods HD')
-    assert.ok(f.sent.slice(mapIndex + 1, modsIndex).includes('PRIVMSG #mp_9 :!mp settings'))
+    assert.ok(!f.sent.slice(mapIndex + 1).includes('PRIVMSG #mp_9 :!mp settings'))
+    assert.ok(modsIndex > mapIndex)
     assert.equal(f.session.state.operations!.records.at(-1)!.state, 'observed')
+    assert.throws(() => f.session.previewMp({ ...f.target(), intent: { kind: 'start' } }))
+    await f.refresh()
     await previewStart(f.session, f.target())
   } finally { await f.close() }
 })
@@ -112,6 +121,7 @@ test('pool revisions invalidate previews and Start confirmations without blockin
     preview=f.session.previewPoolEntry(select())
     f.session.executeProfile({...f.target(),token:preview.token,reviewed:true})
     await until(()=>f.session.state.mapPlan?.state==='observed')
+    await f.refresh()
     await previewStart(f.session, f.target())
     f.session.replaceManualPool({revision:f.session.state.manualPool!.revision,entries})
     assert.throws(()=>f.session.previewMp({...f.target(),intent:{kind:'start'}}))

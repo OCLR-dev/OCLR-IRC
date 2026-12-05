@@ -37,6 +37,8 @@ const server = net.createServer(socket => {
       const id = channel?.replace('#mp_', '')
       if (line.endsWith(':!mp settings')) socket.write(`:BanchoBot PRIVMSG ${channel} :Room name: SYNTHETIC QA ROOM, History: https://osu.ppy.sh/mp/${id}\n:BanchoBot PRIVMSG ${channel} :Beatmap: https://osu.ppy.sh/b/123 Synthetic Artist - Map\n:BanchoBot PRIVMSG ${channel} :Team mode: TeamVs, Win condition: ScoreV2\n:BanchoBot PRIVMSG ${channel} :Active mods: None\n:BanchoBot PRIVMSG ${channel} :Players: 2\n:BanchoBot PRIVMSG ${channel} :Slot 1 ${playing ? 'Playing' : 'Ready'} https://osu.ppy.sh/u/101 Synthetic Red [Host / Team Red]\n:BanchoBot PRIVMSG ${channel} :Slot 4 Not Ready https://osu.ppy.sh/u/102 Synthetic Blue [Team Blue]\n`)
       if (line.endsWith(':!mp listrefs')) socket.write(`:BanchoBot PRIVMSG ${channel} :Match referees:\n:BanchoBot PRIVMSG ${channel} :${username}\n`)
+      if (line.endsWith(':!mp map 123')) socket.write(`:BanchoBot PRIVMSG ${channel} :Changed beatmap to https://osu.ppy.sh/b/123 Synthetic\n`)
+      if (line.endsWith(':!mp mods None')) socket.write(`:BanchoBot PRIVMSG ${channel} :Disabled all mods, disabled FreeMod\n`)
     }
   })
 })
@@ -88,6 +90,7 @@ async function main() {
   await until(() => js('Boolean(document.querySelector(".join-room-button"))'))
   assert.equal((await js('window.oclr.join("900000001")')).ok, true)
   await until(() => js('(async () => (await window.oclr.snapshot()).room?.joined)()'))
+  await refresh()
   await until(() => js('Boolean(document.querySelector(".mp-controls button"))'))
   await js('document.querySelector(".mp-controls").open = true')
   await until(() => js('!Array.from(document.querySelectorAll(".mp-controls button")).find(b => b.textContent === "預覽指令").disabled'))
@@ -99,7 +102,7 @@ async function main() {
   assert.equal(sent.some(line => line === 'PRIVMSG #mp_900000001 :!mp map 456'), false, 'on-demand preview reads state without dispatching a mutation')
   await js('Array.from(document.querySelectorAll(".mp-confirm button")).find(b => b.textContent === "取消").click()')
   async function refresh() {
-    for (const kind of ['settings', 'listrefs']) {
+    for (const kind of ['settings']) {
       await delay(1100)
       const before = sent.filter(line => line.endsWith(':!mp '+kind)).length
       await until(async () => (await js(`(async () => { const s = await window.oclr.snapshot(); return window.oclr.query({roomId:s.room.id,roomEpoch:s.room.epoch,kind:${JSON.stringify(kind)}}) })()`)).ok)
@@ -206,12 +209,8 @@ async function main() {
       playing = kind === 'start'
       peer.write(`:BanchoBot PRIVMSG #mp_900000001 :${lifecycle}\n`)
     }
-    if (lifecycle || kind === 'map' || kind === 'mods') {
-      await until(() => settingsReads() > readsBeforeExecution)
-      await until(() => js('(async () => {const s=await window.oclr.snapshot();return !s.pending && s.room.syncState === "complete" && s.room.referee === "listed"})()'))
-    } else {
-      assert.equal(settingsReads(), readsBeforeExecution)
-    }
+    assert.equal(settingsReads(), readsBeforeExecution)
+    if (lifecycle || kind === 'map' || kind === 'mods' || kind === 'start') await refresh()
   }
   assert.equal(sent.filter(line => line.endsWith(':!mp listrefs')).length, 1, 'all manual operations reuse initial referee discovery')
   // The preceding delayed start invalidates the settings snapshot. Render fresh settings before opening the cancel preview.
@@ -246,7 +245,9 @@ async function main() {
   const readsBeforeStart = sent.filter(line => line.endsWith(':!mp settings')).length
   playing = true
   peer.write(':BanchoBot PRIVMSG #mp_900000001 :The match has started!\n')
-  await until(() => sent.filter(line => line.endsWith(':!mp settings')).length > readsBeforeStart)
+  await until(() => js('window.oclr.snapshot().then(s => s.room.phase === "playing")'))
+  assert.equal(settingsReads(), readsBeforeStart)
+  await refresh()
   await until(() => js('document.querySelector(".match-status")?.textContent.includes("In progress") && document.querySelector(".slot-status")?.textContent.includes("Playing")'))
   assert.ok(await js('document.querySelector(".match-status").textContent.includes("Synthetic Artist - Map")'))
   assert.ok(await js('document.querySelector(".match-status").textContent.includes("NoMod")'))

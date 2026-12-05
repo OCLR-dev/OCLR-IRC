@@ -191,7 +191,23 @@ test('explicit mods replacement does not require old mods but start still does',
     assert.throws(() => f.session.executeMp({ ...f.target(), token: preview.token, reviewed: true }))
   } finally { await f.close() }
 })
-test('trusted match start refreshes player settings and retains phase; fake start cannot', async () => {
+test('a relayed map reply permits the following Mods command without reading settings', async () => {
+  const f = await fixture()
+  try {
+    await f.refresh()
+    const before = f.sent.filter(line => line.endsWith(':!mp settings')).length
+    const mods = '!mp mods NF HD'
+    f.session.relaySend({ ...f.target(), text: '!mp map 456' })
+    assert.equal(f.session.relayReady(f.target(), mods), false)
+    f.peer().write(':BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/456 Synthetic\n')
+    await until(() => f.session.relayReady(f.target(), mods))
+    f.session.relaySend({ ...f.target(), text: mods })
+    await until(() => f.sent.includes(`PRIVMSG #mp_9 :${mods}`))
+    assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, before)
+  } finally { await f.close() }
+})
+
+test('trusted match start updates phase without an automatic settings read; fake start cannot', async () => {
   const f = await fixture()
   try {
     await f.refresh()
@@ -203,13 +219,15 @@ test('trusted match start refreshes player settings and retains phase; fake star
     assert.equal(f.session.state.room!.phase, 'unknown')
     assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, before)
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :The match has started!\n')
-    await until(() => f.sent.filter(line => line.endsWith(':!mp settings')).length === before + 1 && f.session.state.room!.syncState === 'complete')
+    await until(() => f.session.state.room!.phase === 'playing')
+    assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, before)
     assert.equal(f.session.state.room!.phase, 'playing')
     assert.equal(f.session.state.room!.match!.beatmap!.id, 123)
     assert.deepEqual(f.session.state.room!.match!.mods, [])
     assert.equal(f.session.state.room!.slots[0].osuId, 101)
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :Aborted the match\n')
-    await until(() => f.session.state.room!.phase === 'idle' && f.session.state.room!.syncState === 'complete')
+    await until(() => f.session.state.room!.phase === 'idle')
+    assert.equal(f.session.state.room!.syncState, 'stale')
     assert.equal(f.session.state.room!.match, null)
     assert.deepEqual(f.sent.filter(line => /:!mp (start|abort)/.test(line)), ['PRIVMSG #mp_9 :!mp start 5'])
   } finally { await f.close() }
@@ -255,6 +273,7 @@ test('settings replies retain intervening player changes without guessing occupi
   ])
   try {
     const settingsCount = () => f.sent.filter(line => line.endsWith(':!mp settings')).length
+    f.session.requestQuery({...f.target(),kind:'settings'})
     await until(() => f.session.state.room?.syncState === 'complete' && f.session.state.room.referee === 'listed')
     assert.deepEqual(f.session.state.room!.slots.map(({ osuId, slot, team }) => ({ osuId, slot, team })), [
       { osuId: 101, slot: 3, team: 'blue' },
@@ -517,7 +536,7 @@ test('BP notice readiness fences pending reads, cooldown and queued reads withou
     assert.equal(f.session.relayNoticeReady(f.target()), false)
     assert.equal(f.session.relayNoticeReady({...f.target(),roomEpoch:-1}),false)
     await until(() => f.session.relayNoticeReady(f.target()))
-    f.session.relayRefresh(f.target())
+    f.session.requestQuery({...f.target(),kind:'settings'})
     assert.equal(f.session.relayNoticeReady(f.target()), false)
     await until(() => f.session.relayNoticeReady(f.target()))
     assert.equal(f.session.state.operations!.records.length,before)
