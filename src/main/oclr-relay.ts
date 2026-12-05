@@ -6,20 +6,23 @@ import { relayCommand, relayReply } from '../shared/relay-command.ts'
 import type { Message, Snapshot } from '../shared/types.ts'
 import type { OclrSession } from './oclr.ts'
 import type { IrcSession } from './irc.ts'
-import { normalize } from './protocol.ts'
+import { readMpRoomStatus } from './mp-room-status.ts'
+import { RoomCreationError, type CreationFailure } from './room-creation-error.ts'
+import { matchName, normalize } from './protocol.ts'
 import type { LocalIrcBridge } from './local-irc-bridge.ts'
 import { OclrError } from './oclr-http.ts'
 
 const replySchema = envelope(z.object({
   connectionId: uuid,
   receiptReasons: z.boolean().optional(),
+  creationReasons: z.boolean().optional(),
   bpSync: z.boolean().optional(),
   scoreNotices: z.boolean().optional(),
   namedScoreNotices: z.boolean().optional(),
   sequence: z.number().int().nonnegative(),
   command: z.object({ id: uuid, text: z.string().max(300), target: z.string().regex(/^(?:#mp_[1-9]\d*|BanchoBot)$/) }).nullable(),
 }))
-type FailureReason = 'pending_operation' | 'room_checks' | 'bancho_rejected' | 'reply_timeout' | 'invalid_command' | 'target_changed' | 'local_rejected'
+type FailureReason = CreationFailure | 'pending_operation' | 'room_checks' | 'bancho_rejected' | 'reply_timeout' | 'invalid_command' | 'target_changed' | 'local_rejected'
 type Receipt = { proof?: NonNullable<ReturnType<typeof projectedMessage>>; commandId: string; status: 'sent' | 'notified' | 'confirmed' | 'failed' | 'unknown'; reason?: FailureReason; evidence?: {sender: string; target: string; text: string} }
 const cleanProjectionText = (value: string) => value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '')
 const sensitiveProjectionText = (value: string) => /(?:password|access_token|refresh_token|code_verifier|oclr_desk_(?:at|rt)_|^\s*PASS\s|^\s*AUTHENTICATE\s)/i.test(value)
@@ -36,7 +39,7 @@ export class OclrRelay {
   private identity = new AccountPairing()
   private binding: {
     subjectId: number; fixtureId: string; connectionId: string; roomId: number; roomEpoch: number;
-    username: string; sequence: number; receiptReasons: boolean; bpSync: boolean;
+    username: string; sequence: number; receiptReasons: boolean; creationReasons: boolean; bpSync: boolean;
     scoreNotices: boolean; namedScoreNotices: boolean;
   } | null = null
   private receipts: Receipt[] = []
@@ -49,7 +52,9 @@ export class OclrRelay {
   private running = false
   private oclr: OclrSession
   private irc: IrcSession
-  constructor(oclr: OclrSession, irc: IrcSession) {
+  private fetcher: typeof fetch
+  constructor(oclr: OclrSession, irc: IrcSession, fetcher: typeof fetch) {
+    this.fetcher = fetcher
     this.oclr = oclr; this.irc = irc
     irc.on('state', () => this.refreshPairing())
     irc.on('manual-command', ({roomId, roomEpoch}: {roomId:number;roomEpoch:number}) => {
@@ -88,10 +93,17 @@ export class OclrRelay {
   private pairingReady() { this.refreshPairing(); return this.identity.ready }
   private sameRoom(state: Snapshot) { const b = this.binding; return !!b && (b.roomId === 0 ? state.connection === 'online' && normalize(state.username) === b.username : state.room?.joined === true && state.room.kind === 'match' && state.room.id === b.roomId && state.room.epoch === b.roomEpoch && normalize(state.username) === b.username) }
   private hasMatchRoom(state: Snapshot) {
-    return state.room?.kind === 'match' || state.rooms?.some(room => /^#mp_[1-9]\d*$/.test(room.channel)) === true
+    // A retained, departed tab for the recorded room is checked via MP at dispatch.
+    const attached = (room: { id: number; joined: boolean }) => room.joined !== false || room.id !== state.creation.roomId
+    return (state.room?.kind === 'match' && attached(state.room)) ||
+      state.rooms?.some(room => /^#mp_[1-9]\d*$/.test(room.channel) && attached(room)) === true
   }
-  private canCreateFromWebsite(state: Snapshot) {
-    return !this.hasMatchRoom(state) && state.creation.status === 'unreviewed' && state.creation.roomId === null
+  private assertCanMake(state: Snapshot) {
+    if (this.hasMatchRoom(state)) throw new RoomCreationError('make_bound_room')
+    if (this.creation || state.creation.status === 'awaiting') throw new RoomCreationError('make_busy')
+    if (state.creation.status === 'blocked') throw new RoomCreationError('make_storage')
+    if (state.creation.status === 'unknown' || state.creation.needsReview ||
+        (state.creation.status === 'created' && state.creation.roomId === null)) throw new RoomCreationError('make_review')
   }
   private local?: LocalIrcBridge
   private request(fixture: string, body: unknown) {
@@ -118,7 +130,7 @@ export class OclrRelay {
     if (!this.pairingReady()) throw new OclrError('RELAY_ACCOUNT_REQUIRED')
     if (state.panelState !== 'fresh') throw new OclrError('RELAY_PANEL_NOT_READY')
     // An idle receiver can connect even if a prior room needs review.
-    // Only dispatching a new make requires an empty creation record.
+    // Only dispatching a new make requires verifying any previous room.
     const preparing = !this.hasMatchRoom(irc)
     if (!state.subject || !state.selectedFixtureId || irc.connection !== 'online' || (!preparing && (!irc.room?.joined || irc.room.kind !== 'match' || irc.room.binding !== 'verified' || irc.room.referee !== 'listed')) || normalize(irc.username) !== normalize(state.subject.username)) throw new OclrError('RELAY_ROOM_NOT_READY')
     const subjectId = state.subject.osuId, fixtureId = state.selectedFixtureId
@@ -135,7 +147,7 @@ export class OclrRelay {
       if (reply.sequence !== 0 || reply.command !== null) throw new Error('Unexpected bind response')
       this.binding = {
         subjectId, fixtureId, connectionId: reply.connectionId, roomId, roomEpoch, username, sequence: 0,
-        receiptReasons: reply.receiptReasons === true,
+        receiptReasons: reply.receiptReasons === true, creationReasons: reply.creationReasons === true,
         bpSync: reply.bpSync === true,
         scoreNotices: reply.scoreNotices === true,
         namedScoreNotices: reply.bpSync === true && reply.scoreNotices === true && reply.namedScoreNotices === true,
@@ -169,7 +181,7 @@ export class OclrRelay {
       const messages = recent.filter(m => !proofs.some(proof => proof.id === m.id)).slice(-(100 - proofs.length))
         .concat(proofs).sort((a, b) => Number(a.id) - Number(b.id))
       const receipts = batch.map(({proof: _proof, reason, ...receipt}) =>
-        binding.receiptReasons && reason ? {...receipt, reason} : receipt)
+        binding.receiptReasons && reason ? {...receipt, reason: reason.startsWith('make_') && !binding.creationReasons ? 'local_rejected' : reason} : receipt)
       const request = {
         action: 'sync', connectionId: binding.connectionId, sequence: ++binding.sequence,
         ...(binding.bpSync ? {bpSync: true} : {}),
@@ -214,14 +226,41 @@ export class OclrRelay {
           try {
             const current = this.irc.state
             const name = /^!mp make (.{1,200})$/u.exec(command.text)?.[1]
-            if (!name || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(name) || command.target !== 'BanchoBot' || this.creation || !this.pairingReady() || this.oclr.state.panelState !== 'fresh' || !this.canCreateFromWebsite(current)) throw new Error('Invalid creation')
-            if(this.local && !this.local.canDispatch(command.id)) throw Error('Local connection changed')
-            this.irc.createWebsiteRoom({name, requestId: current.creation.requestId, reviewed: true}, () => {
+            if (!name || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(name)) throw new RoomCreationError('make_name')
+            try { matchName(name) } catch { throw new RoomCreationError('make_name') }
+            const checkAccess = () => {
+              if (generation !== this.generation || this.binding !== binding || !this.pairingReady() ||
+                  !this.sameRoom(this.irc.state) || command.target !== 'BanchoBot' ||
+                  this.oclr.state.selectedFixtureId !== binding.fixtureId || this.oclr.state.panelState !== 'fresh' ||
+                  (this.local && !this.local.canDispatch(command.id))) throw new RoomCreationError('make_access')
+            }
+            checkAccess()
+            this.assertCanMake(current)
+            const requestId = current.creation.requestId
+            const previous = current.creation.roomId
+            if (previous !== null) {
+              const ircGeneration = this.irc.sessionGeneration
+              const websiteGeneration = this.oclr.sessionGeneration
+              const result = await readMpRoomStatus(this.fetcher, previous)
+              checkAccess()
+              const latest = this.irc.state
+              this.assertCanMake(latest)
+              if (this.oclr.sessionGeneration !== websiteGeneration || this.irc.sessionGeneration !== ircGeneration) throw new RoomCreationError('make_access')
+              if (latest.creation.requestId !== requestId ||
+                  latest.creation.roomId !== previous) throw new RoomCreationError('make_review')
+              if (result.status !== 'closed') throw new RoomCreationError(result.status === 'open' ? 'make_previous_open' : 'make_mp_unavailable')
+            }
+            this.irc.createWebsiteRoom({name, requestId, reviewed: true}, () => {
               dispatched = true
-              this.creation = {id: command.id, requestId: current.creation.requestId, generation: this.irc.sessionGeneration, roomId: null}
+              this.creation = {id: command.id, requestId, generation: this.irc.sessionGeneration, roomId: null}
             })
             this.receipts.push({commandId: command.id, status: 'sent'})
-          } catch { if (dispatched) this.creation = null; this.receipts.push({commandId: command.id, status: dispatched ? 'unknown' : 'failed', reason: dispatched ? 'reply_timeout' : 'local_rejected'}) }
+          } catch (error) {
+            if (generation !== this.generation) return
+            if (dispatched) this.creation = null
+            this.receipts.push({commandId: command.id, status: dispatched ? 'unknown' : 'failed',
+              reason: dispatched ? 'reply_timeout' : error instanceof RoomCreationError ? error.reason : 'local_rejected'})
+          }
         } else if (!same || irc.connection !== 'online' || command.target !== `#mp_${binding.roomId}` || this.pending) this.receipts.push({commandId: command.id, status: 'failed', reason: this.pending ? 'pending_operation' : 'target_changed'})
         else if (isBpNotice(command.text) || isScoreNotice(command.text)) {
           let dispatched = false

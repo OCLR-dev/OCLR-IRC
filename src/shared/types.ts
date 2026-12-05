@@ -16,6 +16,7 @@ export interface Room { timer?: Countdown | null; startCountdown?: Countdown | n
 export type Pending = 'join' | 'settings' | 'listrefs' | null
 export interface RoomTab { id: number; epoch: number; channel: string; joined: boolean; unread: number; mentions: number; pending: Pending; error: string | null }
 export interface RoomCreation {
+  needsReview?: boolean
   status: 'unreviewed' | 'awaiting' | 'created' | 'unknown' | 'blocked'
   requestId: string
   roomId: number | null
