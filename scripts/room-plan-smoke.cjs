@@ -91,19 +91,13 @@ async function main() {
   await until(() => js('Boolean(document.querySelector(".mp-controls button"))'))
   await js('document.querySelector(".mp-controls").open = true')
 
-  async function refresh() {
-    for (const kind of ['settings', 'listrefs']) {
-      await delay(1100)
-      await until(async () => (await js(`(async () => { const s = await window.oclr.snapshot(); return window.oclr.query({roomId:s.room.id,roomEpoch:s.room.epoch,kind:${JSON.stringify(kind)}}) })()`)).ok)
-      await until(() => js('(async () => !(await window.oclr.snapshot()).pending)()'))
-    }
-    await delay(1100)
-  }
   async function button(text) {
     await js(`Array.from(document.querySelectorAll('.mp-controls button')).find(b => b.textContent === ${JSON.stringify(text)}).click()`)
   }
   async function fill(name,value) { await js(`(() => {const e=document.querySelector('input[name=${name}]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`) }
-  await refresh()
+  await until(() => js('window.oclr.snapshot().then(s => s.room?.referee === "listed" && !s.pending)'))
+  assert.equal((await js('(async () => {const {room}=await window.oclr.snapshot(); return window.oclr.query({roomId:room.id,roomEpoch:room.epoch,kind:"settings"})})()')).ok, true)
+  await until(() => js('window.oclr.snapshot().then(s => s.room?.binding === "verified" && !s.pending)'))
   await js('document.querySelector(".room-initialization").open = true')
   await fill('planRoomName','SYNTHETIC initialized')
   await button('預覽房名與規則計畫')
