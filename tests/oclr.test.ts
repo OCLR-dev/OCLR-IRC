@@ -38,6 +38,24 @@ function harness(handler?: (request: Request) => Promise<Response | void> | Resp
   return { session, requests, opened, clipboard, advance: (ms: number) => { clock += ms }, approve: () => resolveCallback({ code: 'C'.repeat(43) }), async login() { await session.login(); resolveCallback({ code: 'C'.repeat(43) }); await until(() => session.state.fixtures.length === 2) } }
 }
 
+test('local pairing binds the live account and selected fixture and expires with the panel', async t => {
+  const f = harness()
+  t.after(() => f.session.dispose())
+  const account = pair().data.subject.osuId
+  const prove = (fixtureId = id(101), userId = account) =>
+    f.session.localPairingProofs(fixtureId, userId, '1'.repeat(48), '2'.repeat(48))
+  assert.throws(() => prove())
+  await f.login()
+  await f.session.selectFixture(id(101))
+  const proof = prove()
+  assert.equal(proof.sessionId, pair().data.session_id)
+  assert.notEqual(proof.desktopProof, proof.browserProof)
+  assert.throws(() => prove(id(103)))
+  assert.throws(() => prove(id(101), account + 1))
+  f.advance(31000)
+  assert.throws(() => prove())
+})
+
 test('automatic OCLR reads default on; disabling stops polling and focus refresh while manual reads and re-enabling work', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const f = harness()

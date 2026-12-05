@@ -78,11 +78,6 @@ export function OclrView({ account, roomActions }: { account: ReactNode; roomAct
               setMode(next)
             }}
           />
-          {mode === 'local' && state.relay.status === 'connected' && (
-            <Button isDisabled={busy} onPress={() => api && void perform(() => api.copyLocalRelayKey(), 'local-key')}>
-              {copied === 'local-key' ? tr("已複製") : tr("複製本機配對碼")}
-            </Button>
-          )}
           <span role="status">
             {state.relay.status === 'connected'
               ? state.relay.roomId ? tr("已投影 #mp_{{v0}}", { v0: state.relay.roomId }) : tr("已連接，尚未連結比賽房間")

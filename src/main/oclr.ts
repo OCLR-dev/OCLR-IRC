@@ -1,3 +1,4 @@
+import { localIrcProofs } from './local-irc-proofs.ts'
 import { EventEmitter } from 'node:events'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -363,6 +364,15 @@ export class OclrSession extends EventEmitter {
   selectMap(input: unknown) {
     if (!this.value.panel?.workspace.maps.some(map => map.id === input) || !this.fresh()) throw new OclrError('INVALID_RESPONSE')
     this.value.selectedMapId = input as string; this.value.previewId = randomUUID(); this.publish()
+  }
+  localPairingProofs(fixtureId: string, subject: number, desktopNonce: string, clientNonce: string) {
+    const pair = this.pair
+    if (!pair || !this.fresh() || !pair.scope.includes('referee:relay') ||
+        pair.subject.osuId !== subject || this.value.selectedFixtureId !== fixtureId ||
+        this.value.panel?.workspace.fixture.id !== fixtureId || !this.value.panel.workspace.canRecord) {
+      throw new OclrError('RELAY_LOCAL_NOT_READY')
+    }
+    return localIrcProofs(createHash('sha256').update(pair.access_token).digest('hex'), pair.session_id, fixtureId, subject, desktopNonce, clientNonce)
   }
   private fresh() { return this.value.status === 'connected' && this.pair !== null && this.now() < this.pair.accessUntil && this.value.panelState === 'fresh' && this.now() < this.panelFreshUntil }
   private commands(): OclrCommand[] {

@@ -94,10 +94,6 @@ export class OclrRelay {
     return !this.hasMatchRoom(state) && state.creation.status === 'unreviewed' && state.creation.roomId === null
   }
   private local?: LocalIrcBridge
-  copyLocalKey(copy: (s:string)=>void) {
-    if (!this.local || !this.binding) throw new OclrError('RELAY_LOCAL_NOT_READY')
-    this.local.copyKey(copy)
-  }
   private request(fixture: string, body: unknown) {
     return this.local ? this.local.request(fixture, body) : this.oclr.relayRequest(fixture, body)
   }
