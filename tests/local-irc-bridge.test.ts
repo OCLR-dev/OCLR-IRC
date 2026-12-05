@@ -1,9 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { once } from 'node:events'
 import { WebSocket } from 'ws'
-import { LocalIrcBridge, localPort } from '../src/main/local-irc-bridge.ts'
+import {
+  LocalIrcBridge,
+  localPort,
+  localTlsPort,
+} from '../src/main/local-irc-bridge.ts'
 import { localIrcProofs } from '../src/main/local-irc-proofs.ts'
 import { localEventPlan } from '../src/main/local-relay-plan.ts'
 import { panelSchema } from '../src/shared/oclr-contracts.ts'
@@ -240,4 +248,99 @@ test('local pick plans use the saved team, map, mods and preparation timer', () 
     '!mp timer 120',
   ])
   assert.throws(() => localEventPlan(w, id(402), subject.osuId + 1))
+})
+
+test('trusted WSS pairs with the same account and excludes a second WS controller', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'oclr-test-tls-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const cert = join(directory, 'cert.pem'),
+    key = join(directory, 'key.pem')
+  const config = join(directory, 'cert.cnf')
+  writeFileSync(
+    config,
+    '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=IP:127.0.0.1\n',
+  )
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-newkey',
+      'rsa:2048',
+      '-x509',
+      '-nodes',
+      '-days',
+      '1',
+      '-config',
+      config,
+      '-subj',
+      '/CN=synthetic',
+      '-out',
+      cert,
+      '-keyout',
+      key,
+    ],
+    { stdio: 'pipe' },
+  )
+  const panel = panelSchema.parse(exhibitionPanel()).data
+  const fixture = panel.workspace.fixture.id,
+    origin = 'https://referee.example.test'
+  const digest = randomBytes(32).toString('hex'),
+    session = randomUUID()
+  const oclr = {
+    state: { subject, panel, selectedFixtureId: fixture, panelState: 'fresh' },
+    localPairingProofs: (f: string, user: number, d: string, b: string) =>
+      localIrcProofs(digest, session, f, user, d, b),
+  } as unknown as OclrSession
+  const bridge = new LocalIrcBridge(oclr, origin, fetch, { cert, key })
+  t.after(() => bridge.stop())
+  await bridge.request(fixture, {
+    action: 'bind',
+    roomId: 0,
+    ircUsername: subject.username,
+  })
+  const url = 'wss://127.0.0.1:' + localTlsPort + '/oclr-irc/v1'
+  await assert.rejects(
+    once(new WebSocket(url, { origin }), 'open'),
+    /self.signed/i,
+  )
+  const ca = readFileSync(cert)
+  await assert.rejects(
+    once(
+      new WebSocket(url, { origin: 'https://other.example.test', ca }),
+      'open',
+    ),
+    /401/,
+  )
+  const client = new WebSocket(url, { origin, ca })
+  t.after(() => client.terminate())
+  await once(client, 'open')
+  const nonce = randomBytes(24).toString('hex')
+  client.send(
+    JSON.stringify({
+      type: 'hello',
+      fixtureId: fixture,
+      subject: subject.osuId,
+      nonce,
+    }),
+  )
+  const challenge = JSON.parse(String((await once(client, 'message'))[0]))
+  const proofs = localIrcProofs(
+    digest,
+    session,
+    fixture,
+    subject.osuId,
+    challenge.nonce,
+    nonce,
+  )
+  assert.equal(challenge.proof, proofs.desktopProof)
+  client.send(JSON.stringify({ type: 'pair', proof: proofs.browserProof }))
+  assert.deepEqual(JSON.parse(String((await once(client, 'message'))[0])), {
+    type: 'paired',
+    proof: proofs.finishProof,
+  })
+  const duplicate = new WebSocket(
+    'ws://127.0.0.1:' + localPort + '/oclr-irc/v1',
+    { origin },
+  )
+  await assert.rejects(once(duplicate, 'open'), /401/)
 })

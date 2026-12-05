@@ -215,7 +215,9 @@ app.whenReady().then(() => {
   }
   ipcMain.handle('oclr:relay-start', (event, mode: unknown) => websiteAction(event, () => {
     if(mode !== 'local' && mode !== 'https') throw Error('Invalid relay mode')
-    return relay.start(mode === 'local' ? new LocalIrcBridge(oclr, oclrOrigin(process.env.OCLR_SERVER_ORIGIN), network.fetch) : undefined)
+    return relay.start(mode === 'local' ? new LocalIrcBridge(oclr, oclrOrigin(process.env.OCLR_SERVER_ORIGIN), network.fetch, {
+      cert: process.env.OCLR_IRC_TLS_CERT_FILE, key: process.env.OCLR_IRC_TLS_KEY_FILE,
+    }) : undefined)
   }))
   ipcMain.handle('oclr:relay-stop', event => websiteAction(event, () => relay.stop()))
   ipcMain.handle('oclr:snapshot', event => { trusted(event); relay.refreshPairing(); return oclr.state })
