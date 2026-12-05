@@ -141,6 +141,26 @@ test(
     const stopped = await submit({ action: 'sync_selection', eventId: id(401) })
     assert.equal(stopped.view.commands.at(-1).text, '!mp timer 60')
     assert.equal(stopped.view.commands.at(-1).status, 'failed')
+    assert.equal(
+      (
+        await submit({
+          action: 'queue',
+          requestKey: randomUUID(),
+          text: ' !mp close ',
+        })
+      ).ok,
+      false,
+    )
+    assert.equal(
+      (
+        await submit({
+          action: 'queue',
+          requestKey: randomUUID(),
+          text: '!mp close',
+        })
+      ).ok,
+      false,
+    )
     assert.deepEqual(reads, [])
     state.panel.workspace.projection.complete = true
     const close = {

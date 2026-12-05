@@ -397,7 +397,11 @@ export class LocalIrcBridge {
         if (!/^!mp make [^\p{Cc}\p{Cf}\u2028\u2029]{1,200}$/u.test(input.text))
           throw Error()
       } else if (!isSavedTurnNotice(w, input.text)) {
-        relayCommand(input.text)
+        if (relayCommand(input.text) !== input.text)
+          throw Error('Invalid command')
+        const countdown = /^!mp (?:timer|start) (\d+)$/.exec(input.text)
+        if (countdown && Number(countdown[1]) > 3600)
+          throw Error('Invalid countdown')
         if (input.text === '!mp close' && !w.projection.complete) throw Error()
       }
       texts = [input.text]
