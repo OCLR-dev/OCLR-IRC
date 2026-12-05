@@ -50,11 +50,7 @@ export class FixtureInvites {
     const current = fixtureInviteSource(this.oclr.state, parsed.teamId, parsed.osuId)
     if (generation !== this.generation || scope !== this.scope(parsed) || source.fingerprint !== current.fingerprint) throw new Error('場次資料已失效，請重新同步。')
     if (this.irc.relayBlocked(parsed, current.command)) throw new Error('房間正在自動核對上一筆操作，請稍候。')
-    if (!this.irc.relayReady(parsed, current.command)) {
-      this.irc.relayRefresh(parsed)
-      const deadline = performance.now() + 8000
-      while (!this.irc.relayReady(parsed, current.command) && performance.now() < deadline && generation === this.generation && scope === this.scope(parsed)) await new Promise(resolve => setTimeout(resolve, 50))
-    }
+    await this.irc.prepareObservation(parsed)
     if (generation !== this.generation || scope !== this.scope(parsed) || current.fingerprint !== fixtureInviteSource(this.oclr.state, parsed.teamId, parsed.osuId).fingerprint) throw new Error('場次資料已失效，請重新同步。')
     const local = this.irc.previewWebsiteInvite({...parsed, intent: {kind: 'invite', target: `#${parsed.osuId}`}})
     const preview = {...local, playerName: current.player.username, fixtureLabel: this.oclr.state.panel!.workspace.fixture.label, teamName: current.team.name, osuId: parsed.osuId}

@@ -645,17 +645,21 @@ test('pre-creation relay still requires an available panel and rejects a hidden 
   }
 })
 
-test('a second settings read recovers an unsent Mods command and writes it once', async t => {
+test('a pending Mods command waits for manual room verification without requesting any settings reads', async t => {
   const f = harness()
   let clock = 0, reads = 0
   t.mock.method(performance, 'now', () => clock += 1000)
-  f.irc.relayReady = () => reads === 2
+  let manuallyVerified = false, checked = false
+  f.irc.relayReady = () => { checked = true; return manuallyVerified }
   f.irc.relayRefresh = () => { reads++ }
   try {
     await f.relay.start()
     f.command({id: id(131), text: '!mp mods NF HR', target: '#mp_123'})
+    await until(() => checked)
+    assert.equal(f.writes.length, 0)
+    manuallyVerified = true
     await until(() => f.requests.some(request => request.receipts?.some((r: any) => r.status === 'sent')))
-    assert.equal(reads, 2)
+    assert.equal(reads, 0)
     assert.equal(f.writes.length, 1)
   } finally { await f.relay.stop() }
 })

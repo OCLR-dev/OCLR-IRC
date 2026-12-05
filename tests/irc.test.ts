@@ -18,13 +18,23 @@ async function fixture(onLine: (line: string, socket: net.Socket) => void) {
   const sockets = new Set<net.Socket>()
   const sent: string[] = []
   const server = net.createServer(socket => {
+    const discovered = new Set<string>()
     sockets.add(socket); socket.on('close', () => sockets.delete(socket))
     const lines = new Lines()
-    socket.on('data', chunk => { for (const line of lines.feed(chunk)) { sent.push(line); onLine(line, socket) } })
+    socket.on('data', chunk => { for (const line of lines.feed(chunk)) {
+      sent.push(line)
+      if (line.startsWith('JOIN ')) discovered.delete(line.slice(5))
+      const channel = /^PRIVMSG (#mp_\d+) :!mp listrefs$/.exec(line)?.[1]
+      if (channel && !discovered.has(channel)) {
+        discovered.add(channel)
+        socket.write(`:BanchoBot PRIVMSG ${channel} :Match referees: Example\n`)
+      }
+      onLine(line, socket)
+    } })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as net.AddressInfo).port
-  const session = new IrcSession(() => net.createConnection({ host: '127.0.0.1', port }), { roomRefreshMs: 60000 })
+  const session = new IrcSession(() => net.createConnection({ host: '127.0.0.1', port }), { floodMs: 200 })
   return { session, sent, async close() { session.logout(); for (const socket of sockets) socket.destroy(); await new Promise<void>(resolve => server.close(() => resolve())) } }
 }
 function query(session: IrcSession, kind: string) {
@@ -95,7 +105,7 @@ test('LF settings bind History to target MP; split listrefs confirms account, fa
     assert.equal(f.session.state.room?.binding, 'verified')
     assert.equal(f.session.state.room?.name, 'synthetic')
     assert.equal(f.session.state.room?.players, 0)
-    assert.equal(f.session.state.room?.referee, 'unknown')
+    assert.equal(f.session.state.room?.referee, 'listed')
     await new Promise(resolve => setTimeout(resolve, 1050))
     query(f.session, 'listrefs'); await until(f.session, s => s.room?.referee === 'listed')
     assert.throws(() => query(f.session, 'start'))
@@ -250,7 +260,7 @@ test('multiple rooms isolate replies, pending operations, messages and unread me
     f.session.query({ ...a, kind: 'listrefs' })
     peer!.write(':BanchoBot PRIVMSG #mp_900000002 :Match referees:\n:BanchoBot PRIVMSG #mp_900000002 :Example\n')
     await new Promise(resolve => setTimeout(resolve, 25))
-    assert.equal(f.session.state.room?.referee, 'unknown')
+    assert.equal(f.session.state.room?.referee, 'listed')
     assert.equal(f.session.state.rooms[0].pending, 'listrefs')
     peer!.write(':BanchoBot PRIVMSG #mp_900000001 :Match referees:\n:BanchoBot PRIVMSG #mp_900000001 :Example\n')
     await until(f.session, s => s.rooms[0].pending === null)

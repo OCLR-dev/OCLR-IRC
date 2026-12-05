@@ -111,12 +111,9 @@ async function main() {
   assert.equal((await js(`window.oclr.login({username:${JSON.stringify(username)},password:"SYNTHETIC_ONLY"})`)).ok, true)
   await until(() => js('(async () => (await window.oclr.snapshot()).connection === "online")()'))
   assert.equal((await js(`window.oclr.join("${roomId}")`)).ok, true)
-  await until(() => js('(async () => (await window.oclr.snapshot()).room?.joined)()'))
-  for (const kind of ['settings', 'listrefs']) {
-    await until(async () => (await js(`(async () => { const s = await window.oclr.snapshot(); return window.oclr.query({roomId:s.room.id,roomEpoch:s.room.epoch,kind:${JSON.stringify(kind)}}) })()`)).ok)
-    await until(() => js('(async () => !(await window.oclr.snapshot()).pending)()'))
-  }
   await until(() => js('(async () => (await window.oclr.snapshot()).room?.referee === "listed")()'))
+  assert.equal((await js('(async () => {const {room}=await window.oclr.snapshot(); return window.oclr.query({roomId:room.id,roomEpoch:room.epoch,kind:"settings"})})()')).ok, true)
+  await until(() => js('window.oclr.snapshot().then(s => s.room?.binding === "verified" && !s.pending)'))
   const room = (await js('window.oclr.snapshot()')).room
   await until(async () => (await js(`window.oclr.chat(${JSON.stringify({ roomId, roomEpoch: room.epoch, text: 'SYNTHETIC_BACKGROUND_ONCE' })})`)).ok)
   await until(() => sent.includes(`PRIVMSG #mp_${roomId} :SYNTHETIC_BACKGROUND_ONCE`))

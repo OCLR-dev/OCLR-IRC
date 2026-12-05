@@ -15,7 +15,7 @@ export function MessageList({ state, timestamp, foldQueryReplies, onError }: { s
   let latestSentId: number | undefined
   for (let index = state.messages.length - 1; index >= 0; index--) {
     const message = state.messages[index]
-    if (message.kind === 'self' && (message.delivery === 'sent' || message.delivery === 'unconfirmed')) {
+    if (message.kind === 'self' && (message.delivery === 'sent' || message.delivery === 'unconfirmed' || message.delivery === 'observed')) {
       latestSentId = message.id
       break
     }
@@ -52,6 +52,7 @@ export function MessageList({ state, timestamp, foldQueryReplies, onError }: { s
       {message.delivery === 'sent' && <span className="delivery-note">{tr("已送出")}</span>}
       {message.delivery === 'unknown' && <span className="delivery-note">{tr("傳送結果待核對")}</span>}
       {message.delivery === 'unconfirmed' && <span className="delivery-note">{tr("執行結果待核對")}</span>}
+      {message.delivery === 'observed' && <span className="delivery-note">{tr("執行結果已核對")}</span>}
     </span>
   </div>
   return <div className="message-area" data-timestamp={timestamp} role="region" aria-label={tr("IRC 訊息")}>

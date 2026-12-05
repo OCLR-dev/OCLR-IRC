@@ -40,7 +40,7 @@ async function fixture() {
   irc.join('9')
   const target = () => ({roomId: 9, roomEpoch: irc.state.room!.epoch})
   await until(() => irc.state.room?.joined === true)
-  irc.relayRefresh(target())
+  irc.requestQuery({...target(),kind:'settings'})
   await until(() => irc.relayReady(target(), '!mp invite #900000011'))
   const controller = new FixtureInvites(oclr as unknown as OclrSession, irc, relay as unknown as OclrRelay)
   const input = () => ({...target(), previewId: state.previewId, teamId: state.panel.workspace.teams[0].id, osuId: state.panel.workspace.teams[0].members[0].osuId})
@@ -68,7 +68,7 @@ test('queued refresh completes before fixture invite preview, so confirmation st
   try {
     const reads = () => f.sent.filter(line => line.endsWith(':!mp settings')).length
     const before = reads()
-    f.irc.relayRefresh(f.target())
+    f.irc.requestQuery({...f.target(),kind:'settings'})
     const preview = await f.controller.prepare(f.input())
     await until(() => reads() === before + 1 && f.irc.relayReady(f.target(), preview.command))
     await f.controller.execute({...f.target(), token: preview.token, reviewed: true})

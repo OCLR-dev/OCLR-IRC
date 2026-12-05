@@ -37,15 +37,16 @@ async function fixture(reply?: (line: string, socket: net.Socket) => void, timin
 async function login(session: IrcSession) {
   session.login({ username: 'Example', password: 'SYNTHETIC_ONLY' }); await until(() => session.state.connection === 'online')
 }
-async function join(session: IrcSession) { session.join('9'); await until(() => Boolean(session.state.room?.joined)); await delay(30) }
+async function join(session: IrcSession) { session.join('9'); await until(() => Boolean(session.state.room?.joined && !session.state.pending)); await delay(45) }
 function target(session: IrcSession) { return { roomId: session.state.room!.id, roomEpoch: session.state.room!.epoch } }
 
-test('recovery preserves tabs/history but invalidates epochs and only replays JOIN and reads', async () => {
+test('recovery preserves tabs/history but invalidates epochs and leaves settings to a manual read', async () => {
   const f = await fixture()
   try {
     await login(f.session); await join(f.session)
     const old = target(f.session)
-    f.session.chat({ ...old, text: 'send once' }); await until(() => f.sent.includes('PRIVMSG #mp_9 :send once'))
+    assert.equal((await f.session.chatBatch({ ...old, text: 'send once' })).ok, true)
+    await until(() => f.sent.includes('PRIVMSG #mp_9 :send once'))
     f.peer().destroy()
     await until(() => f.session.state.connection === 'reconnecting')
     assert.equal(f.session.state.room?.binding, 'unknown')
@@ -53,6 +54,9 @@ test('recovery preserves tabs/history but invalidates epochs and only replays JO
     assert.equal(f.session.state.room?.syncState, 'stale')
     assert.throws(() => f.session.chat({ ...old, text: 'stale draft' }))
     await until(() => f.session.state.room?.referee === 'listed')
+    assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, 0)
+    f.session.requestQuery({ ...target(f.session), kind: 'settings' })
+    await until(() => f.session.state.room?.binding === 'verified')
     assert.equal(f.session.state.room?.binding, 'verified')
     assert.equal(f.session.state.room?.syncState, 'partial')
     assert.equal(f.sent.filter(l => l === 'JOIN #mp_9').length, 2)
@@ -184,7 +188,8 @@ test('query timeout keeps partial observations and late replies cannot complete 
   })
   try {
     await login(f.session); await join(f.session)
-    f.session.query({ ...target(f.session), kind: 'settings' })
+    f.session.requestQuery({ ...target(f.session), kind: 'settings' })
+    await until(() => f.session.state.pending === 'settings')
     await until(() => f.session.state.pending === null)
     assert.equal(f.session.state.room?.syncState, 'partial'); assert.equal(f.session.state.room?.players, null)
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :Players: 0\n')
@@ -194,14 +199,14 @@ test('query timeout keeps partial observations and late replies cannot complete 
 })
 
 
-test('known room changes coalesce into a read-only settings refresh without changing selection', async () => {
+test('known room changes leave settings to manual refresh without changing selection', async () => {
   const f = await fixture()
   try {
     await login(f.session); await join(f.session)
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :Beatmap changed to: synthetic\n:BanchoBot PRIVMSG #mp_9 :Player joined in slot 1.\n')
-    await until(() => f.session.state.room?.binding === 'verified')
-    assert.equal(f.sent.filter(l => l.endsWith(':!mp settings')).length, 1)
-    assert.equal(f.session.state.room?.syncState, 'partial')
+    await until(() => f.session.state.messages.at(-1)?.text === 'Player joined in slot 1.')
+    assert.equal(f.sent.filter(l => l.endsWith(':!mp settings')).length, 0)
+    assert.equal(f.session.state.room?.syncState, 'stale')
     assert.equal(f.session.state.room?.id, 9)
   } finally { await f.close() }
 })

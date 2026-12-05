@@ -133,7 +133,8 @@ export function SettingsView({ settings, onChange }: { settings: AppSettings; on
         <section className="settings-section"><h2>{tr('桌面通知')}</h2>
           <div className="notification-settings">
             <WorkspaceCheckbox name="notifyPlayersReady" selected={settings.preferences.notifyPlayersReady} disabled={busy || !window.oclr} onChange={value => void save({ notifyPlayersReady: value })}>{tr('全員就緒')}</WorkspaceCheckbox>
-            <WorkspaceCheckbox name="notifyMatchFinished" selected={settings.preferences.notifyMatchFinished} disabled={busy || !window.oclr} onChange={value => void save({ notifyMatchFinished: value })}>{tr('本局結束')}</WorkspaceCheckbox>
+            <WorkspaceCheckbox name="notifyMatchStarted" selected={settings.preferences.notifyMatchStarted} disabled={busy || !window.oclr} onChange={value => void save({ notifyMatchStarted: value })}>{tr('比賽開始')}</WorkspaceCheckbox>
+            <WorkspaceCheckbox name="notifyMatchFinished" selected={settings.preferences.notifyMatchFinished} disabled={busy || !window.oclr} onChange={value => void save({ notifyMatchFinished: value })}>{tr('譜面結束')}</WorkspaceCheckbox>
             <WorkspaceCheckbox name="notifyOnlyInBackground" selected={settings.preferences.notifyOnlyInBackground} disabled={busy || !window.oclr} onChange={value => void save({ notifyOnlyInBackground: value })}>{tr('僅在背景時通知')}</WorkspaceCheckbox>
           </div>
         </section>

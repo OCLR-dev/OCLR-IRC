@@ -14,6 +14,8 @@ The referee panel connects over a local WebSocket by default. Select the match a
 2. In **Referee workbench**, sign in with your osu! username and the **IRC password** from your [osu! account settings](https://osu.ppy.sh/home/account/edit).
 3. Select **Open IRC chat** to create or join a match room. To sync with the OCLR website, authorize the app in your browser, select an assigned match, and choose **Connect website IRC** once the account names match.
 
+When BanchoBot sends a matching reply to a supported `!mp` command, the original chat message shows **Execution confirmed**. [Supported commands](docs/m1/manual-mp-controls.md#聊天與操作狀態2026-10-30)
+
 ## Documentation
 
 - The [referee guide](docs/user-guide.en.md) covers installation, room controls, website integration, and chat history.

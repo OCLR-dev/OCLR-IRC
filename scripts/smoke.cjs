@@ -125,8 +125,11 @@ async function main() {
   await fill('.join-form input', '900000001')
   await js('document.querySelector(".join-form button[type=submit]").click()')
   await until(() => js('!document.querySelector(".query-actions button").disabled'))
-  // Joining schedules settings and referees asynchronously. Wait for both replies
-  // before testing keyboard focus: a pending query re-renders the busy buttons.
+  // Join discovers referees. Request the settings snapshot explicitly.
+  await until(() => js('window.oclr.snapshot().then(s => s.room?.referee === "listed" && !s.pending)'))
+  const readSettings = () => js('(async () => {const {room}=await window.oclr.snapshot(); return window.oclr.query({roomId:room.id,roomEpoch:room.epoch,kind:"settings"})})()')
+  assert.equal(sent.some(line => line.endsWith(':!mp settings')), false)
+  assert.equal((await readSettings()).ok, true)
   await until(() => js('window.oclr.snapshot().then(s => s.room?.referee === "listed" && s.room?.syncState === "complete" && !s.pending)'))
   assert.deepEqual(await js('Array.from(document.querySelectorAll(".query-actions button")).map(b => [b.getAttribute("aria-label"), b.textContent.trim(), Boolean(b.querySelector("svg"))])'), [['讀取設定', '', true], ['裁判名單', '', true]])
   // Inspect the completed join reply before submitting another settings query.
@@ -221,11 +224,21 @@ async function main() {
   assert.equal((await js('window.oclr.openMessageLink("https://unknown.invalid")')).ok, false)
   await delay(300)
   fs.writeFileSync(path.join(output, 'workspace-chat-synthetic.png'), (await capture()).toPNG())
-  // The earlier manual !mp map schedules one settings refresh. Finish
-  // that interaction before testing history scrolling: its inspector updates
-  // change the viewport height and its replies append additional chat rows.
-  const mapDispatch = sent.lastIndexOf('PRIVMSG #mp_900000001 :!mp map 3645174 0')
-  await until(async () => sent.slice(mapDispatch + 1).includes('PRIVMSG #mp_900000001 :!mp settings') &&
+  const settingsCommand = '!mp set 2 3 16'
+  const settingsConfirmation = 'Changed match settings to 16 slots, TeamVs, ScoreV2'
+  const commandLabel = label => js(`Array.from(document.querySelectorAll('.message-row.self .message-text')).some(row =>
+    row.textContent.startsWith(${JSON.stringify(settingsCommand)}) && row.querySelector('.delivery-note')?.textContent === ${JSON.stringify(label)})`)
+  await fill('[name=chat]', settingsCommand)
+  await js('document.querySelector(".composer").requestSubmit()')
+  const settingsWire = `PRIVMSG #mp_900000001 :${settingsCommand}`
+  await until(() => sent.includes(settingsWire))
+  await until(() => commandLabel('執行結果待核對'))
+  peer.write(`:BanchoBot PRIVMSG #mp_900000001 :${settingsConfirmation}\n`)
+  await until(() => commandLabel('執行結果已核對'))
+  assert.equal(sent.filter(line => line === settingsWire).length, 1)
+  assert.equal(sent.slice(sent.indexOf(settingsWire) + 1).some(line => line.endsWith(':!mp settings')), false)
+  assert.equal((await readSettings()).ok, true)
+  await until(async () => sent.slice(sent.indexOf(settingsWire) + 1).includes('PRIVMSG #mp_900000001 :!mp settings') &&
     await js('(async () => {const s=await window.oclr.snapshot();return !s.pending && s.room.syncState === "complete" && s.room.referee === "listed"})()'), 120)
   peer.write(Array.from({ length: 1200 }, (_, i) => `:Player PRIVMSG #mp_900000001 :SYNTHETIC row ${i}\n`).join(''))
   await until(() => js('(async () => (await window.oclr.snapshot()).messages.some(m=>m.text === "SYNTHETIC row 1199"))()'))
@@ -356,6 +369,8 @@ async function main() {
   assert.equal(await js('document.querySelector(".sidebar-footer").getBoundingClientRect().bottom <= innerHeight'), true)
   assert.equal(await js('document.querySelector(".sidebar-footer").getAttribute("aria-label").includes("正在重連")'), true)
   fs.writeFileSync(path.join(output, 'workspace-reconnecting-synthetic.png'), (await capture()).toPNG())
+  await until(() => js('window.oclr.snapshot().then(s => s.room?.referee === "listed" && !s.pending)'))
+  assert.equal((await readSettings()).ok, true)
   await until(() => js('(async () => { const s = await window.oclr.snapshot(); return s.connection === "online" && s.room?.referee === "listed" && s.room?.syncState === "complete" })()'))
   const afterRecovery = await js('window.oclr.snapshot()')
   assert.notEqual(afterRecovery.room.epoch, beforeRecovery.room.epoch)
@@ -415,7 +430,7 @@ async function main() {
   fs.writeFileSync(path.join(output, 'workspace-create-form-synthetic.png'), (await capture()).toPNG())
   const createRequest = (await js('window.oclr.snapshot()')).creation.requestId
   await js('document.querySelector(".create-room-form button[type=submit]").click()')
-  await until(() => js('(async () => { const s = await window.oclr.snapshot(); return s.room?.id === 900000003 && s.room.referee === "listed" && s.room.binding === "verified" })()'))
+  await until(() => js('window.oclr.snapshot().then(s => s.room?.id === 900000003 && s.room.referee === "listed")'))
   await until(() => js('!document.querySelector(".create-room-form")'))
   assert.equal(sent.filter(line => line === 'PRIVMSG BanchoBot :!mp make OCLR: (甲) vs (乙)').length, 1)
   assert.equal((await js(`window.oclr.createRoom(${JSON.stringify({ name: 'OCLR: (甲) vs (乙)', reviewed: true, requestId: createRequest })})`)).ok, false)
@@ -423,9 +438,9 @@ async function main() {
   assert.equal(await js('document.querySelector(".composer").getBoundingClientRect().bottom <= innerHeight'), true)
   await delay(300)
   fs.writeFileSync(path.join(output, 'workspace-created-synthetic.png'), (await capture()).toPNG())
-  peer.write(':BanchoBot PRIVMSG #osu :The match has finished!\n:Player PRIVMSG #mp_900000003 :The match has finished!\n:BanchoBot PRIVMSG #mp_900000003 :The match has finished!\n')
-  await until(() => notifications.length > 1)
-  assert.deepEqual(notifications.slice(1), [{ title: '本局比賽已結束', body: '#mp_900000003' }])
+  peer.write(':BanchoBot PRIVMSG #osu :The match has finished!\n:Player PRIVMSG #mp_900000003 :The match has finished!\n:Player PRIVMSG #mp_900000003 :Good luck, have fun!\n:BanchoBot PRIVMSG #mp_900000003 :Good luck, have fun!\n:BanchoBot PRIVMSG #mp_900000003 :The match has finished!\n')
+  await until(() => notifications.length >= 3)
+  assert.deepEqual(notifications.slice(1), [{ title: '比賽已開始', body: '#mp_900000003' }, { title: '本張譜面已結束', body: '#mp_900000003' }])
   assert.ok(!sent.some(line => /!mp (?:start|close|abort)/.test(line)))
   await delay(300)
   fs.writeFileSync(path.join(output, 'workspace-synthetic.png'), (await capture()).toPNG())

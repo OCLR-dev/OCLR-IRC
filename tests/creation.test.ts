@@ -76,7 +76,7 @@ test('SQLite intent survives restart, compares competing writes and stores no co
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('make persists before write, trusts only scoped bot PM with matching title, joins and reads once', async () => {
+test('make persists before write, trusts only scoped bot PM with matching title and leaves settings to manual query', async () => {
   const f = await fixture()
   try {
     await login(f.session)
@@ -96,13 +96,13 @@ test('make persists before write, trusts only scoped bot PM with matching title,
     await until(() => f.session.state.room?.referee === 'listed')
     assert.equal(f.session.state.creation.status, 'created')
     assert.equal(f.session.state.creation.roomId, 9)
-    assert.equal(f.session.state.room?.binding, 'verified')
+    assert.equal(f.session.state.room?.binding, 'unknown')
     assert.equal(f.store.latest('Example')?.status, 'created')
     assert.throws(() => f.session.createRoom(intent))
     confirmed(f.peer()); await delay(30)
     assert.equal(f.sent.filter(l => l === 'PRIVMSG BanchoBot :!mp make 測試').length, 1)
     assert.equal(f.sent.filter(l => l === 'JOIN #mp_9').length, 1)
-    assert.equal(f.sent.filter(l => l.endsWith(':!mp settings')).length, 1)
+    assert.equal(f.sent.filter(l => l.endsWith(':!mp settings')).length, 0)
     assert.ok(!JSON.stringify(f.session.state).includes('SYNTHETIC_ONLY'))
   } finally { await f.close() }
 })
@@ -241,7 +241,7 @@ test('creation shares flood limit and reserves capacity against joins and unsoli
   } finally { await f.close() }
 })
 
-for (const order of ['before', 'after'] as const) test(`own JOIN ${order} creation reply cancels redundant JOIN and reads settings once`, async () => {
+for (const order of ['before', 'after'] as const) test(`own JOIN ${order} creation reply cancels redundant JOIN without requesting settings`, async () => {
   const f = await fixture(false)
   try {
     await login(f.session)
@@ -255,8 +255,8 @@ for (const order of ['before', 'after'] as const) test(`own JOIN ${order} creati
     assert.equal(f.session.state.room?.joined, true)
     assert.equal(f.session.state.error, null)
     assert.equal(f.sent.filter(line => line === 'JOIN #mp_9').length, 0)
-    assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, 1)
-    assert.equal(f.session.state.room?.binding, 'verified')
+    assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, 0)
+    assert.equal(f.session.state.room?.binding, 'unknown')
   } finally { await f.close() }
 })
 
@@ -284,7 +284,7 @@ test('late own JOIN recovers timeout but cannot resurrect kicked or closed rooms
     f.peer().write(':Example!user@host JOIN :#mp_9\n')
     await until(() => f.session.state.room?.joined === true)
     assert.equal(f.session.state.error, null)
-    assert.equal(f.session.state.room?.referee, 'unknown')
+    assert.equal(f.session.state.room?.binding, 'unknown')
     f.peer().write(':server KICK #mp_9 Example :removed\n:Example JOIN :#mp_9\n')
     await until(() => f.session.state.room?.joined === false)
     assert.equal(f.session.state.room?.joined, false)

@@ -23,7 +23,7 @@ async function fixture(mode='success') {
   const session=new IrcSession(()=>net.createConnection({host:'127.0.0.1',port:(server.address() as net.AddressInfo).port}),{floodMs:10,queryMs:300,retryBaseMs:20})
   session.login({username:'Example',password:'SYNTHETIC_ONLY'});await until(()=>session.state.connection==='online');session.join('9');await until(()=>Boolean(session.state.room?.joined));await pause(20)
   const target=()=>({roomId:9,roomEpoch:session.state.room!.epoch})
-  session.query({...target(),kind:'settings'});await until(()=>session.state.room?.syncState==='partial');await pause(20);session.query({...target(),kind:'listrefs'});await until(()=>session.state.room?.referee==='listed');await pause(20)
+  session.requestQuery({...target(),kind:'settings'});await until(()=>session.relayReady(target(),'!mp timer 30'))
   const start=(plan:unknown)=>{const preview=session.previewRoomPlan({...target(),plan});session.executeRoomPlan({...target(),token:preview.token,reviewed:true});return preview}
   return {session,target,sent,start,async close(){session.logout();for(const socket of sockets)socket.destroy();await new Promise<void>(resolve=>server.close(()=>resolve()))}}
 }

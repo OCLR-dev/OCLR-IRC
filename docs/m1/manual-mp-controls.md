@@ -25,7 +25,7 @@
 - 非 abort 操作阻擋已觀測到 playing 的房間；start 阻擋空房。settings 不能完整證明即時遊戲階段，因此未知狀態仍需裁判人工核對，不宣稱自動檢查出賽名單或比賽政策。
 - Main 一次只保留一個預覽，綁定房間物件、完整房間快照、隨機 token 和 10 秒單調時鐘期限。執行仍受 settings 較早的到期限制。
 - 每次執行嘗試先消耗 token，再驗證與寫入；雙擊、舊 token、錯誤 epoch、未確認、狀態改變或斷線都不能重用。同時建立新預覽會取代舊預覽；切換房間或斷線清除預覽。
-- 改變房間設定的操作會將 settings 標為 stale，並合併後續查詢。倒數、取消倒數、邀請與新增裁判沿用仍有效的 settings。開賽與中止等 BanchoBot 確認階段變更後才觸發自動查詢。沒有離線佇列、重連重送、timer 重試或自動重放。
+- 改變房間設定的操作會將 settings 標為 stale，需手動讀取才更新快照。倒數、取消倒數、邀請與新增裁判沿用仍有效的 settings。沒有離線佇列、重連重送、timer 重試或自動重放。
 - 命令在既有記憶體聊天中標記「未確認送達」，原始 BanchoBot 回覆照常呈現。尚無操作 ID／可靠回覆關聯，不做成功 ACK 推斷。程式重啟不還原手動意圖；完整持久化操作日誌仍屬 LOG-01 待辦。
 - OCLR 原生面板仍只預覽／複製，不開放由 panel 執行。正式 context、allowedIntents、出賽陣容、圖池與直播政策 gate 保留在後續整合工作。
 
@@ -41,7 +41,16 @@ Electron 測試透過真實 Main／sandboxed preload／renderer 和本機模擬 
 
 ### 聊天與操作狀態（2026-10-30）
 
-一般聊天的「已送出」表示本機連線接受寫入，不代表伺服器或收件者已確認；同步寫入失敗不產生此標記。它不會因缺少回執而變成傳送失敗。MP 指令另顯示「執行結果待核對」，須依 BanchoBot 回覆與後續設定核對，不能以聊天送出狀態宣告指令完成。本機歷史標記目前不會因回覆自動更新；網站 relay 的相關回執為另一條流程。
+一般聊天在本機連線接受寫入後顯示「已送出」。在聊天輸入框送出 MP 指令時，先顯示「執行結果待核對」。以下指令在 15 秒內收到同一房間、同一次連線的 BanchoBot 回覆，且能唯一配對時，原指令列會更新為「執行結果已核對」。
+
+- `!mp set` 核對指定的隊伍模式、計分方式與房間容量。
+- `!mp addref` 與以暱稱送出的 `!mp invite` 核對回覆中的暱稱。邀請送出後，玩家是否進房以房間名單為準。
+- `!mp map` 核對回覆中官方網址的譜面 ID。這類回覆只提供譜面的證據。
+- `!mp mods` 核對 Mods 組合與 FreeMod 狀態，比對 `Hidden`、`DoubleTime`、`HardRock` 等名稱與指令中的縮寫。
+- `!mp timer` 與附秒數的 `!mp start` 核對各自的倒數時間。分鐘和秒鐘加總後比對。若 BanchoBot 先取消舊倒數，程式會繼續等待相符的倒數回覆。
+- 不附秒數的 `!mp start` 等待實際開賽回覆，`!mp abort` 等待比賽中止回覆。
+
+逾時、重連或無法唯一配對時，指令列保留待核對。BanchoBot 的原始回覆會照常顯示。
 
 ### 逐操作觀測需求
 
@@ -49,7 +58,7 @@ Electron 測試透過真實 Main／sandboxed preload／renderer 和本機模擬 
 
 ### 開賽狀態與剩餘時間（#11，2026-10-30）
 
-收到同一已加入房間的 BanchoBot `The match has started!` 才顯示「進行中 · In progress」，並經既有節流佇列自動讀取一次 settings，更新玩家槽位狀態。重新查詢保持已確認比賽階段；結束／中止回覆切回未進行，斷線／離房使觀測失效。僅倒數或本機 start 寫入不表示已開賽。
+收到同一已加入房間的 BanchoBot `The match has started!` 才顯示「進行中 · In progress」。手動重新查詢會更新玩家槽位，並保留已確認比賽階段。結束或中止回覆切回未進行，斷線或離房使觀測失效。
 
 Main 從固定官方 `https://osu.ppy.sh/osu/{beatmapId}` 讀取公開譜面（無憑證、8 秒期限、2 MB 上限、拒絕 redirect），驗證 BeatmapID，按最後物件結束時間估算 osu!standard 譜面時長，涵蓋 slider repeats／SV 與 spinner；其他 ruleset 保持未知。資料只用於顯示，不參與操作授權。晚到資料核對房間 epoch／連線 generation／目前地圖。官方格式參考：https://osu.ppy.sh/wiki/en/Client/File_formats/osu_(file_format)。
 
