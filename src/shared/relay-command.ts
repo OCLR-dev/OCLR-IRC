@@ -37,7 +37,8 @@ export function relayReply(command: string, text: string): 'confirmed' | 'failed
     const observed = url && /^https:\/\/osu\.ppy\.sh\/(?:b|beatmaps)\/([1-9]\d*)$/.exec(url)
     if (observed?.[1] === map[1]) return 'confirmed'
   }
-  if (command === '!mp abort' && /^Aborted the match\.?$/i.test(text)) return 'confirmed'
+  if (command === '!mp close' && /^Closed the match[.!]?$/i.test(text)) return 'confirmed'
+  if (command === '!mp abort' && /^Aborted the match[.!]?$/i.test(text)) return 'confirmed'
   if (command === '!mp aborttimer' && /^(?:Countdown aborted|Aborted the match start timer)\.?$/i.test(text)) return 'confirmed'
   // Other response wordings are deliberately left unconfirmed until an exact
   // correlated response is supported; receipt messages still reach the website.

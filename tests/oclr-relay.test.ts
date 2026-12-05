@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { OclrError } from '../src/main/oclr-http.ts'
 import { OclrRelay } from '../src/main/oclr-relay.ts'
 import { relayCommand, relayReply } from '../src/shared/relay-command.ts'
 import { isScoreNotice } from '../src/shared/bp-notice.ts'
@@ -12,7 +13,7 @@ const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function until(predicate: () => boolean) { for (let i = 0; i < 400; i++) { if (predicate()) return; await delay(10) } throw Error('Timed out') }
 function harness(receiptReasons = true, bpSync = false, scoreNotices = false, namedScoreNotices = false) {
   const requests: any[] = [], writes: any[] = []
-  const irc = Object.assign(new EventEmitter(), {sessionGeneration: 1, state: {connection: 'online', username: 'Ref_Name', creation: {status: 'unreviewed', requestId: id(80), roomId: null}, room: {id: 123, epoch: 1, joined: true, kind: 'match', binding: 'verified', referee: 'listed'}, messages: [] as any[]}, relayNoticeReady(): boolean {return true}, relayNotice(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}, relayReady() {return true}, relayRefresh() {}, relayBlocked(): boolean {return false}, relaySend(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}})
+  const irc = Object.assign(new EventEmitter(), {sessionGeneration: 1, state: {connection: 'online', username: 'Ref_Name', creation: {status: 'unreviewed', requestId: id(80), roomId: null}, room: {id: 123, epoch: 1, joined: true, kind: 'match', binding: 'verified', referee: 'listed'}, messages: [] as any[]}, relayNoticeReady(): boolean {return true}, relayNotice(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}, relayReady(): boolean {return true}, relayRefresh() {}, relayBlocked(): boolean {return false}, relaySend(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}})
   let command: any = null, fail = false
   const capabilities = {
     ...(receiptReasons ? {receiptReasons: true} : {}),
@@ -617,4 +618,50 @@ test('pre-creation relay still requires an available panel and rejects a hidden 
       assert.equal(f.writes.length, 0)
     } finally { await f.relay.stop() }
   }
+})
+
+test('a second settings read recovers an unsent Mods command and writes it once', async t => {
+  const f = harness()
+  let clock = 0, reads = 0
+  t.mock.method(performance, 'now', () => clock += 1000)
+  f.irc.relayReady = () => reads === 2
+  f.irc.relayRefresh = () => { reads++ }
+  try {
+    await f.relay.start()
+    f.command({id: id(131), text: '!mp mods NF HR', target: '#mp_123'})
+    await until(() => f.requests.some(request => request.receipts?.some((r: any) => r.status === 'sent')))
+    assert.equal(reads, 2)
+    assert.equal(f.writes.length, 1)
+  } finally { await f.relay.stop() }
+})
+
+test('closing proof survives leaving the room and one lost HTTP receipt without repeating close', async () => {
+  const f = harness()
+  const original = f.oclr.relayRequest.bind(f.oclr)
+  const attempts: any[] = []
+  f.oclr.relayRequest = async (fixtureId, request) => {
+    if (request.receipts?.some((r: any) => r.status === 'confirmed')) {
+      attempts.push(request)
+      if (attempts.length === 1) throw new OclrError('SERVICE_UNAVAILABLE')
+    }
+    return original(fixtureId, request)
+  }
+  try {
+    await f.relay.start()
+    f.command({id: id(132), text: '!mp close', target: '#mp_123'})
+    await until(() => f.writes.length === 1)
+    const message = {id: 7, kind: 'bot', sender: 'BanchoBot', text: 'Closed the match', time: new Date().toISOString()}
+    f.irc.emit('message', {roomId: 123, roomEpoch: 1, message})
+    f.irc.state.room.joined = false
+    f.irc.state.messages = [{...message, id: 8, text: 'Unrelated channel'}]
+    await until(() => f.oclr.state.relay.status === 'off')
+    assert.equal(f.writes.length, 1)
+    assert.equal(attempts.length, 2)
+    assert.deepEqual(attempts[0], attempts[1])
+    assert.equal(attempts[1].projection.status, 'disconnected')
+    assert.deepEqual(attempts[1].projection.messages.map((m: any) => [m.id, m.text]), [['7', 'Closed the match']])
+    assert.equal(attempts[1].receipts.at(-1).evidence.target, '#mp_123')
+    assert.equal(relayReply('!mp abort', 'Aborted the match!'), 'confirmed')
+    assert.equal(relayReply('!mp close', 'The match has finished!'), null)
+  } finally { await f.relay.stop() }
 })

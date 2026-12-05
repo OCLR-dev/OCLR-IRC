@@ -19,7 +19,7 @@ const replySchema = envelope(z.object({
   command: z.object({ id: uuid, text: z.string().max(300), target: z.string().regex(/^(?:#mp_[1-9]\d*|BanchoBot)$/) }).nullable(),
 }))
 type FailureReason = 'pending_operation' | 'room_checks' | 'bancho_rejected' | 'reply_timeout' | 'invalid_command' | 'target_changed' | 'local_rejected'
-type Receipt = { commandId: string; status: 'sent' | 'notified' | 'confirmed' | 'failed' | 'unknown'; reason?: FailureReason; evidence?: {sender: string; target: string; text: string} }
+type Receipt = { proof?: NonNullable<ReturnType<typeof projectedMessage>>; commandId: string; status: 'sent' | 'notified' | 'confirmed' | 'failed' | 'unknown'; reason?: FailureReason; evidence?: {sender: string; target: string; text: string} }
 const cleanProjectionText = (value: string) => value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '')
 const sensitiveProjectionText = (value: string) => /(?:password|access_token|refresh_token|code_verifier|oclr_desk_(?:at|rt)_|^\s*PASS\s|^\s*AUTHENTICATE\s)/i.test(value)
 function projectedMessage(message: Message) {
@@ -65,7 +65,7 @@ export class OclrRelay {
       const projected = projectedMessage(message)
       if (!projected) return
       const status = relayReply(this.pending.text, projected.text)
-      if (status) { this.receipts.push({commandId: this.pending.id, status, ...(status === 'failed' ? {reason: 'bancho_rejected' as const} : {}), evidence: {sender: 'BanchoBot', target: `#mp_${roomId}`, text: projected.text}}); this.pending = null }
+      if (status) { this.receipts.push({commandId: this.pending.id, status, ...(status === 'confirmed' ? {proof: projected} : {}), ...(status === 'failed' ? {reason: 'bancho_rejected' as const} : {}), evidence: {sender: 'BanchoBot', target: `#mp_${roomId}`, text: projected.text}}); this.pending = null }
     })
     oclr.on('state', () => {
       this.refreshPairing()
@@ -156,11 +156,15 @@ export class OclrRelay {
       if (this.creation && (createdRoomId || !['awaiting', 'created'].includes(irc.creation.status))) {
         this.receipts.push({commandId: this.creation.id, status: 'unknown'}); this.creation = null
       }
-      const receipts = this.receipts.splice(0, 10).map(receipt => {
-        if (binding.receiptReasons) return receipt
-        const {reason: _reason, ...legacy} = receipt; return legacy
-      })
-      const response = await this.oclr.relayRequest(binding.fixtureId, {
+      const batch = this.receipts.splice(0, 10)
+      // Retain the exact observed lines even if the channel closes or busy chat scrolls past them.
+      const proofs = batch.flatMap(receipt => receipt.proof ? [receipt.proof] : [])
+      const recent = same && binding.roomId !== 0 ? irc.messages.slice(-100).map(projectedMessage).filter(m => m !== null) : []
+      const messages = recent.filter(m => !proofs.some(proof => proof.id === m.id)).slice(-(100 - proofs.length))
+        .concat(proofs).sort((a, b) => Number(a.id) - Number(b.id))
+      const receipts = batch.map(({proof: _proof, reason, ...receipt}) =>
+        binding.receiptReasons && reason ? {...receipt, reason} : receipt)
+      const request = {
         action: 'sync', connectionId: binding.connectionId, sequence: ++binding.sequence,
         ...(binding.bpSync ? {bpSync: true} : {}),
         ...(binding.scoreNotices ? {scoreNotices: true} : {}),
@@ -168,14 +172,30 @@ export class OclrRelay {
         ...(createdRoomId ? {roomId: createdRoomId} : {}),
         projection: {
           status: same && irc.connection === 'online' ? 'connected' : 'disconnected',
-          messages: same && binding.roomId !== 0 ? irc.messages.slice(-100).map(projectedMessage).filter(m => m !== null) : [],
+          messages,
         },
         receipts,
-      })
+      }
+      const sendSync = () => this.oclr.relayRequest(binding.fixtureId, request)
+      let response
+      try {
+        response = await sendSync()
+      } catch (error) {
+        if (!(error instanceof OclrError) || !(error.code === 'SERVICE_UNAVAILABLE' || [502, 503, 504].includes(error.status))) throw error
+        await new Promise(resolve => setTimeout(resolve, 500))
+        if (generation !== this.generation || !this.pairingReady() || (same && !this.sameRoom(this.irc.state))) throw error
+        // Same sequence and receipts. The server ignores an already processed sync.
+        response = await sendSync()
+      }
       const reply = replySchema.parse(response.value).data
       if (!this.pairingReady() || generation !== this.generation) return
       if (reply.connectionId !== binding.connectionId || reply.sequence !== binding.sequence) throw new Error('Unexpected relay generation')
-      if (!this.sameRoom(this.irc.state)) { await this.stop(); return }
+      if (!this.sameRoom(this.irc.state)) {
+        // A final bot reply can arrive while this HTTP request is in flight.
+        if (same && (this.pending || this.receipts.length)) return
+        await this.stop()
+        return
+      }
       const command = reply.command
       if (command && !this.consumed.has(command.id)) {
         // Consume before validation and socket write. Never retry after ambiguity.
@@ -201,9 +221,8 @@ export class OclrRelay {
             if (!binding.bpSync || (isScoreNotice(command.text) && !binding.scoreNotices) || !this.pairingReady() || !this.sameRoom(this.irc.state)) throw new Error('Invalid BP notice binding')
             const target = {roomId: binding.roomId, roomEpoch: binding.roomEpoch}
             reason = 'room_checks'
-            const deadline = performance.now() + 8000
-            while (!this.irc.relayNoticeReady(target) && performance.now() < deadline && generation === this.generation && this.pairingReady() && this.sameRoom(this.irc.state)) await new Promise(resolve => setTimeout(resolve, 50))
-            if (generation !== this.generation || !this.pairingReady() || !this.sameRoom(this.irc.state) || !this.irc.relayNoticeReady(target)) throw new Error('Local BP notice checks failed')
+            await this.waitForRoom(target, generation)
+            if (generation !== this.generation || !this.pairingReady() || !this.sameRoom(this.irc.state)) throw new Error('Binding changed')
             reason = 'local_rejected'
             this.irc.relayNotice({roomId: binding.roomId, roomEpoch: binding.roomEpoch, text: command.text}, () => { dispatched = true })
             // This is local transport evidence, never a Bancho room-effect confirmation.
@@ -218,19 +237,15 @@ export class OclrRelay {
             reason = 'pending_operation'
             if (this.irc.relayBlocked(target, text)) throw new Error('Pending operation')
             reason = 'room_checks'
-            if (!this.irc.relayReady(target, text)) {
-              this.irc.relayRefresh(target)
-              const deadline = performance.now() + 8000
-              while (!this.irc.relayReady(target, text) && performance.now() < deadline && generation === this.generation && this.sameRoom(this.irc.state)) await new Promise(resolve => setTimeout(resolve, 50))
-            }
-            if (!this.pairingReady() || generation !== this.generation || !this.sameRoom(this.irc.state) || !this.irc.relayReady(target, text)) throw new Error('Local room checks failed')
+            await this.waitForRoom(target, generation, text)
+            if (generation !== this.generation || !this.pairingReady() || !this.sameRoom(this.irc.state)) throw new Error('Binding changed')
             if (this.irc.relayBlocked(target, text)) { reason = 'pending_operation'; throw new Error('Pending operation') }
             reason = 'local_rejected'
             this.irc.relaySend({roomId: binding.roomId, roomEpoch: binding.roomEpoch, text}, () => {
               this.pending = {id: command.id, text, after: this.irc.state.messages.at(-1)?.id ?? 0, deadline: performance.now() + 15000}
             })
             this.receipts.push({commandId: command.id, status: 'sent'})
-          } catch { const status = this.pending ? 'unknown' : 'failed'; this.pending = null; this.receipts.push({commandId: command.id, status, reason: status === 'unknown' ? 'reply_timeout' : reason}) }
+          } catch { if (generation !== this.generation) return; const status = this.pending ? 'unknown' : 'failed'; this.pending = null; this.receipts.push({commandId: command.id, status, reason: status === 'unknown' ? 'reply_timeout' : reason}) }
         }
       }
       if (!same) { await this.stop(); return }
@@ -240,6 +255,24 @@ export class OclrRelay {
       this.running = false
       if (generation === this.generation && this.binding) this.timer = setTimeout(() => void this.tick(), 1000)
     }
+  }
+  private async waitForRoom(target: {roomId: number; roomEpoch: number}, generation: number, command?: string) {
+    const started = performance.now()
+    let nextRead = started + 1100 // Let the normal IRC throttle clear before requesting settings.
+    let reads = 0
+    while (generation === this.generation && this.pairingReady() && this.sameRoom(this.irc.state)) {
+      const ready = command ? this.irc.relayReady(target, command) : this.irc.relayNoticeReady(target)
+      if (ready) return
+      const now = performance.now()
+      if (now - started >= 21000) break
+      if (reads < 2 && now >= nextRead) {
+        this.irc.relayRefresh(target)
+        reads++
+        nextRead = now + 10000 // Allow an eight-second settings query and the IRC throttle to finish.
+      }
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    throw new Error('Local room checks failed')
   }
   async stop() {
     const binding = this.binding
