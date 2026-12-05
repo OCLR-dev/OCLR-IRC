@@ -1,5 +1,12 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import type { IncomingMessage } from 'node:http'
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import { readFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { WebSocketServer, WebSocket } from 'ws'
 import { z } from 'zod'
@@ -9,6 +16,8 @@ import { isSavedTurnNotice } from '../shared/oclr-website/referee-sync.ts'
 import { localEventPlan } from './local-relay-plan.ts'
 
 export const localPort = 24819
+export const localTlsPort = 24820
+type TlsFiles = { cert?: string; key?: string }
 const path = '/oclr-irc/v1'
 const message = z.object({
   id: z.string(),
@@ -127,6 +136,9 @@ function observed(
 export class LocalIrcBridge {
   private readonly id = randomUUID()
   private server?: WebSocketServer
+  private listeners: Server[] = []
+  private readonly listening = new AbortController()
+  private tlsFiles?: TlsFiles
   private peer?: WebSocket
   private fixture = ''
   private subject = 0
@@ -182,7 +194,13 @@ export class LocalIrcBridge {
   private oclr: OclrSession
   private origin: string
   private fetcher: typeof fetch
-  constructor(oclr: OclrSession, origin: string, fetcher: typeof fetch) {
+  constructor(
+    oclr: OclrSession,
+    origin: string,
+    fetcher: typeof fetch,
+    tlsFiles?: TlsFiles,
+  ) {
+    this.tlsFiles = tlsFiles
     this.oclr = oclr
     this.origin = origin
     this.fetcher = fetcher
@@ -223,25 +241,45 @@ export class LocalIrcBridge {
     }
   }
   private async listen() {
+    const rejectHttp = (_req: IncomingMessage, res: ServerResponse) => {
+      res.writeHead(404).end()
+    }
+    const endpoints = [
+      { listener: createHttpServer(rejectHttp), port: localPort },
+    ]
+    const { cert, key } = this.tlsFiles ?? {}
+    if (cert || key) {
+      if (!cert || !key)
+        throw Error('Local WSS requires both certificate and key files')
+      const listener = createHttpsServer(
+        {
+          cert: readFileSync(cert),
+          key: readFileSync(key),
+          minVersion: 'TLSv1.2',
+          handshakeTimeout: 10000,
+        },
+        rejectHttp,
+      )
+      endpoints.push({ listener, port: localTlsPort })
+    }
     const server = new WebSocketServer({
-      host: '127.0.0.1',
-      port: localPort,
+      noServer: true,
       path,
       maxPayload: 4096,
       perMessageDeflate: false,
       verifyClient: ({
-        req,
         origin,
+        req,
       }: {
-        req: IncomingMessage
         origin: string
+        req: IncomingMessage
       }) =>
         !this.closed &&
         !this.peer &&
         server.clients.size < 4 &&
         origin === this.origin &&
         req.url === path &&
-        req.headers.host === '127.0.0.1:' + localPort &&
+        req.headers.host === '127.0.0.1:' + req.socket.localPort &&
         req.socket.remoteAddress === '127.0.0.1',
     })
     this.server = server
@@ -360,7 +398,30 @@ export class LocalIrcBridge {
         }
       })
     })
-    await once(server, 'listening')
+    try {
+      await Promise.all(
+        endpoints.map(({ listener, port }) => {
+          this.listeners.push(listener)
+          listener.on('upgrade', (req, socket, head) => {
+            server.handleUpgrade(req, socket, head, (peer) =>
+              server.emit('connection', peer, req),
+            )
+          })
+          const ready = once(listener, 'listening', {
+            signal: this.listening.signal,
+          })
+          listener.listen({
+            host: '127.0.0.1',
+            port,
+            signal: this.listening.signal,
+          })
+          return ready
+        }),
+      )
+    } catch (error) {
+      this.stop()
+      throw error
+    }
   }
   private async enqueue(input: z.infer<typeof action>, peer: WebSocket) {
     const key = input.action === 'queue' ? input.requestKey : input.eventId
@@ -649,6 +710,8 @@ export class LocalIrcBridge {
   }
   stop() {
     this.closed = true
+    this.listening.abort()
+    for (const listener of this.listeners) listener.closeAllConnections()
     for (const peer of this.server?.clients ?? []) peer.terminate()
     this.server?.close()
     this.peer = undefined
