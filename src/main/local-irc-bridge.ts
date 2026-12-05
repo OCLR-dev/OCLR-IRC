@@ -1,9 +1,4 @@
-import {
-  createHmac,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { once } from 'node:events'
 import { WebSocketServer, WebSocket } from 'ws'
@@ -130,7 +125,6 @@ function observed(
 }
 
 export class LocalIrcBridge {
-  private readonly key = randomBytes(24).toString('hex')
   private readonly id = randomUUID()
   private server?: WebSocketServer
   private peer?: WebSocket
@@ -193,10 +187,6 @@ export class LocalIrcBridge {
     this.origin = origin
     this.fetcher = fetcher
   }
-  copyKey(copy: (s: string) => void) {
-    if (!this.server || this.closed) throw Error('Local relay unavailable')
-    copy(this.key)
-  }
   get awaitingRoomClosure() {
     return this.commands.some(
       (c) =>
@@ -257,7 +247,8 @@ export class LocalIrcBridge {
     this.server = server
     server.on('connection', (socket) => {
       const nonce = randomBytes(24).toString('hex')
-      const timeout = setTimeout(() => socket.terminate(), 8000)
+      const timeout = setTimeout(() => socket.terminate(), 15000)
+      let clientNonce: string | undefined
       let busy = false
       socket.on('error', () => socket.terminate())
       socket.once('close', () => {
@@ -271,34 +262,60 @@ export class LocalIrcBridge {
             }
         }
       })
-      socket.send(JSON.stringify({ type: 'challenge', nonce }))
       socket.on('message', async (data, binary) => {
         try {
-          if (binary || this.closed || busy) throw Error()
+          if (
+            binary ||
+            this.closed ||
+            busy ||
+            socket.readyState !== WebSocket.OPEN
+          )
+            throw Error()
           const input = JSON.parse(data.toString())
           if (this.peer !== socket) {
+            if (this.peer) throw Error()
+            if (!clientNonce) {
+              if (
+                input.type !== 'hello' ||
+                input.fixtureId !== this.fixture ||
+                input.subject !== this.subject ||
+                typeof input.nonce !== 'string' ||
+                !/^[a-f0-9]{48}$/.test(input.nonce)
+              )
+                throw Error()
+              clientNonce = input.nonce as string
+              const { sessionId, desktopProof } = this.oclr.localPairingProofs(
+                this.fixture,
+                this.subject,
+                nonce,
+                clientNonce,
+              )
+              socket.send(
+                JSON.stringify({
+                  type: 'authorize',
+                  sessionId,
+                  nonce,
+                  proof: desktopProof,
+                }),
+              )
+              return
+            }
             if (
-              this.peer ||
-              !this.oclr.state.panel?.workspace.canRecord ||
-              this.oclr.state.panelState !== 'fresh' ||
               input.type !== 'pair' ||
-              input.fixtureId !== this.fixture ||
-              input.subject !== this.subject ||
-              !/^[a-f0-9]{48}$/.test(input.nonce) ||
+              typeof input.proof !== 'string' ||
               !/^[a-f0-9]{64}$/.test(input.proof)
             )
               throw Error()
-            const proof = (role: string) =>
-              createHmac('sha256', Buffer.from(this.key, 'hex'))
-                .update(
-                  [role, this.fixture, this.subject, nonce, input.nonce].join(
-                    '|',
-                  ),
-                )
-                .digest()
+            // Recheck current account, access token and fixture after the HTTPS round trip.
+            const { browserProof, finishProof } = this.oclr.localPairingProofs(
+              this.fixture,
+              this.subject,
+              nonce,
+              clientNonce,
+            )
             if (
               !timingSafeEqual(
-                proof('browser'),
+                Buffer.from(browserProof, 'hex'),
                 Buffer.from(input.proof, 'hex'),
               )
             )
@@ -308,7 +325,7 @@ export class LocalIrcBridge {
             socket.send(
               JSON.stringify({
                 type: 'paired',
-                proof: proof('desktop').toString('hex'),
+                proof: finishProof,
               }),
             )
             this.publish()

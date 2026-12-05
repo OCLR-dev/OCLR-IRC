@@ -97,7 +97,6 @@ export interface DesktopAPI {
   runInBackground(): Promise<{ ok: boolean; error?: string }>
   quit(): Promise<{ ok: boolean; error?: string }>
   website: {
-    copyLocalRelayKey(): Promise<{ ok: boolean; error?: string }>
     startRelay(mode?: 'local' | 'https'): Promise<{ ok: boolean; error?: string }>
     stopRelay(): Promise<{ ok: boolean; error?: string }>
     snapshot(): Promise<OclrSnapshot>

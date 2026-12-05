@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { WebSocket } from 'ws'
 import { LocalIrcBridge, localPort } from '../src/main/local-irc-bridge.ts'
+import { localIrcProofs } from '../src/main/local-irc-proofs.ts'
 import { localEventPlan } from '../src/main/local-relay-plan.ts'
 import { panelSchema } from '../src/shared/oclr-contracts.ts'
 import type { OclrSession } from '../src/main/oclr.ts'
@@ -22,7 +23,27 @@ test(
       panelState: 'fresh',
       panel,
     }
-    const oclr = { state, readPanel: async () => {} } as unknown as OclrSession
+    const sessionId = id(991),
+      digest = randomBytes(32).toString('hex')
+    const localPairingProofs = (
+      fixture: string,
+      user: number,
+      desktopNonce: string,
+      clientNonce: string,
+    ) =>
+      localIrcProofs(
+        digest,
+        sessionId,
+        fixture,
+        user,
+        desktopNonce,
+        clientNonce,
+      )
+    const oclr = {
+      state,
+      localPairingProofs,
+      readPanel: async () => {},
+    } as unknown as OclrSession
     const origin = 'https://referee.example.test',
       roomId = 123
     const reads: string[] = []
@@ -45,7 +66,7 @@ test(
     await assert.rejects(once(foreign, 'open'), /401/)
     const unpaired = new WebSocket(url, { origin })
     const invalid = once(unpaired, 'close')
-    await once(unpaired, 'message')
+    await once(unpaired, 'open')
     unpaired.send(
       JSON.stringify({
         type: 'pair',
@@ -56,6 +77,21 @@ test(
       }),
     )
     assert.equal((await invalid)[0], 1008)
+    const denied = new WebSocket(url, { origin })
+    await once(denied, 'open')
+    denied.send(
+      JSON.stringify({
+        type: 'hello',
+        fixtureId,
+        subject: subject.osuId,
+        nonce: 'a'.repeat(48),
+      }),
+    )
+    const [challengeBytes] = await once(denied, 'message')
+    const challengeOnly = JSON.parse(challengeBytes.toString())
+    // A local listener's public proof cannot stand in for a browser grant.
+    denied.send(JSON.stringify({ type: 'pair', proof: challengeOnly.proof }))
+    assert.equal((await once(denied, 'close'))[0], 1008)
     const socket = new WebSocket(url, { origin })
     t.after(() => socket.terminate())
     // Adjacent pairing and state frames can arrive before the next await.
@@ -69,28 +105,28 @@ test(
       }
       throw Error('Missing ' + type)
     }
-    const challenge = await receive('challenge'),
-      nonce = randomBytes(24).toString('hex')
-    let key = ''
-    bridge.copyKey((value) => {
-      key = value
-    })
-    const proof = (role: string) =>
-      createHmac('sha256', Buffer.from(key, 'hex'))
-        .update(
-          [role, fixtureId, subject.osuId, challenge.nonce, nonce].join('|'),
-        )
-        .digest('hex')
+    const nonce = randomBytes(24).toString('hex')
+    await once(socket, 'open')
     socket.send(
       JSON.stringify({
-        type: 'pair',
-        nonce,
-        proof: proof('browser'),
+        type: 'hello',
         fixtureId,
         subject: subject.osuId,
+        nonce,
       }),
     )
-    assert.equal((await receive('paired')).proof, proof('desktop'))
+    const challenge = await receive('authorize')
+    const proofs = localPairingProofs(
+      fixtureId,
+      subject.osuId,
+      challenge.nonce,
+      nonce,
+    )
+    assert.equal(challenge.proof, proofs.desktopProof)
+    assert.equal(challenge.sessionId, sessionId)
+    assert.equal(challenge.browserProof, undefined)
+    socket.send(JSON.stringify({ type: 'pair', proof: proofs.browserProof }))
+    assert.equal((await receive('paired')).proof, proofs.finishProof)
     await receive('state')
     const body = {
       action: 'queue',
