@@ -11,11 +11,12 @@ import { id, meta } from './fixtures/oclr.ts'
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function until(predicate: () => boolean) { for (let i = 0; i < 400; i++) { if (predicate()) return; await delay(10) } throw Error('Timed out') }
-function harness(receiptReasons = true, bpSync = false, scoreNotices = false, namedScoreNotices = false) {
+function harness(receiptReasons = true, bpSync = false, scoreNotices = false, namedScoreNotices = false, fetcher: typeof fetch = async () => { throw Error('No synthetic MP response') }, creationReasons = false) {
   const requests: any[] = [], writes: any[] = []
   const irc = Object.assign(new EventEmitter(), {sessionGeneration: 1, state: {connection: 'online', username: 'Ref_Name', creation: {status: 'unreviewed', requestId: id(80), roomId: null}, room: {id: 123, epoch: 1, joined: true, kind: 'match', binding: 'verified', referee: 'listed'}, messages: [] as any[]}, relayNoticeReady(): boolean {return true}, relayNotice(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}, relayReady(): boolean {return true}, relayRefresh() {}, relayBlocked(): boolean {return false}, relaySend(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}})
   let command: any = null, fail = false
   const capabilities = {
+    ...(creationReasons ? {creationReasons: true} : {}),
     ...(receiptReasons ? {receiptReasons: true} : {}),
     ...(bpSync ? {bpSync: true} : {}),
     ...(scoreNotices ? {scoreNotices: true} : {}),
@@ -26,7 +27,7 @@ function harness(receiptReasons = true, bpSync = false, scoreNotices = false, na
     if (fail) throw Error('network failure')
     return {value: {data: {...capabilities, connectionId: id(40), sequence: body.sequence ?? 0, command: body.action === 'sync' ? command : null}, meta: meta()}}
   }})
-  const relay = new OclrRelay(oclr as unknown as OclrSession, irc as unknown as IrcSession)
+  const relay = new OclrRelay(oclr as unknown as OclrSession, irc as unknown as IrcSession, fetcher)
   relay.refreshPairing()
   return {relay, oclr, irc, requests, writes, command(value: any) {command = value}, fail() {fail = true}}
 }
@@ -589,22 +590,46 @@ test('refreshing before relay bind rejects duplicate starts and cancelled or cha
   }
 })
 
-test('pre-creation relay can connect with recovery records but cannot dispatch another make', async () => {
-  for (const reason of ['record', 'unknown', 'blocked', 'awaiting']) {
-    const f = harness(); f.irc.state.room = null as any
-    if (reason === 'record') f.irc.state.creation.roomId = 456 as any
-    else f.irc.state.creation.status = reason
-    ;(f.irc as any).createWebsiteRoom = (input: unknown) => f.writes.push(input)
+test('make checks the recorded MP before writing and reports why an attempt was refused', async () => {
+  const closed = {match: {id: 456, end_time: '2020-01-01T00:00:00Z'}, current_game_id: null}
+  const cases = [
+    {name:'closed', data:closed, reason:null},
+    {name:'closed in this session', status:'created', data:closed, reason:null},
+    {name:'open', data:{match:{id:456, end_time:null},current_game_id:null}, reason:'make_previous_open'},
+    {name:'terminal event', data:{match:{id:456,end_time:null},current_game_id:null,latest_event_id:42,events:[{id:42,timestamp:'2020-01-01T00:00:00Z',user_id:null,game:null,detail:{type:'match-disbanded'}}]}, reason:null},
+    {name:'conflicting current game',data:{...closed,current_game_id:2},reason:'make_mp_unavailable'},
+    {name:'wrong room', data:{...closed,match:{...closed.match,id:457}}, reason:'make_mp_unavailable'},
+    {name:'lookup failed', reason:'make_mp_unavailable'},
+    {name:'fixture changed during read', fixtureChange:true, data:closed, reason:'make_access'},
+    {name:'room changed during read', change:true, data:closed, reason:'make_review'},
+    {name:'pending creation', status:'awaiting', reason:'make_busy'},
+    {name:'result unknown', status:'unknown', reason:'make_review'},
+    {name:'storage blocked', status:'blocked', reason:'make_storage'},
+    {name:'unresolved record after login', review:true, reason:'make_review'},
+    {name:'older HTTPS server', legacy:true, reason:'local_rejected'},
+  ]
+  await Promise.all(cases.map(async c => {
+    const reads: string[] = []
+    const f = harness(true,false,false,false, async (url, init) => {
+      reads.push(String(url))
+      assert.equal(init?.redirect, 'error')
+      if (c.fixtureChange) f.oclr.state.selectedFixtureId = id(201)
+      if (c.change) f.irc.state.creation.requestId = id(1234)
+      return c.data ? Response.json(c.data) : new Response(null, {status:404})
+    }, !c.legacy)
+    f.irc.state.room = null as any
+    Object.assign(f.irc.state.creation,{status:c.status ?? 'unreviewed',roomId:c.review ? null : 456,needsReview:!!c.review})
+    ;(f.irc as any).createWebsiteRoom = (input: unknown, dispatch: () => void) => { dispatch(); f.writes.push(input) }
     try {
       await f.relay.start()
-      assert.equal(f.requests[0].roomId, 0)
-      assert.equal(f.oclr.state.relay.status, 'connected')
-      f.command({id: id(191), text: '!mp make Synthetic room', target: 'BanchoBot'})
-      await until(() => f.requests.some(r => r.receipts?.some((receipt: any) => receipt.status === 'failed' && receipt.reason === 'local_rejected')))
-      assert.equal(f.writes.length, 0)
-      assert.ok(f.requests.filter(r => r.action === 'sync').every(r => r.roomId === undefined && r.projection.messages.length === 0))
+      f.command({id:id(191),text:'!mp make OCLR S11: (紅隊) vs (藍隊)', target:'BanchoBot'})
+      await until(() => f.requests.some(r => r.receipts?.length))
+      const receipt = f.requests.flatMap(r => r.receipts ?? [])[0]
+      assert.deepEqual(receipt, {commandId:id(191), status:c.reason ? 'failed' : 'sent', ...(c.reason ? {reason:c.reason} : {})}, c.name)
+      assert.equal(f.writes.length,c.reason ? 0 : 1,c.name)
+      assert.deepEqual(reads, c.review || ['awaiting','unknown','blocked'].includes(c.status ?? '') ? [] : ['https://osu.ppy.sh/community/matches/456?limit=1'],c.name)
     } finally { await f.relay.stop() }
-  }
+  }))
 })
 
 test('pre-creation relay still requires an available panel and rejects a hidden match tab', async () => {

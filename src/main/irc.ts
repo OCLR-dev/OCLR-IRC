@@ -1,3 +1,4 @@
+import { RoomCreationError } from './room-creation-error.ts'
 import { chatLines, isChatCommand } from '../shared/chat.ts'
 import { isBpNotice, isScoreNotice } from '../shared/bp-notice.ts'
 import { ManualPool } from './manual-pool.ts'
@@ -391,6 +392,7 @@ export class IrcSession extends EventEmitter {
       const record = this.creationStore.latest(this.username)
       this.previousCreationId = record?.id ?? null
       this.creation = { status: 'unreviewed', requestId: randomUUID(), roomId: record?.roomId ?? null,
+        needsReview: !!record && (record.legacy === true || record.status !== 'created' || record.roomId === null),
         message: record?.legacy ? '舊版開房記錄無法確認帳號歸屬，請先核對既有房間；不會自動重送。' : record?.status === 'pending' ? '上次開房結果不明。請先核對 BanchoBot 訊息及既有房間，避免重複建立。' : null }
     } catch {
       this.creation = { status: 'blocked', requestId: '', roomId: null, message: '無法讀取開房防重送記錄。請檢查本機儲存後重新登入；目前禁止開房。' }
@@ -415,15 +417,15 @@ export class IrcSession extends EventEmitter {
     const name = matchName(raw)
     if (this.creation.status !== 'unreviewed' && this.creation.status !== 'created') throw new Error('開房尚未確認或已鎖定。請先核對既有房間，再重新連線。')
     if (!requestId || requestId !== this.creation.requestId || reviewed !== true) throw new Error('請重新開啟表單，確認既有房間與本次開房意圖。')
-    if (this.views.size >= MAX_ROOMS) throw new Error('最多同時開啟 8 個對話，請先關閉一個分頁再開房。')
-    if (Date.now() - this.lastQueryAt < this.timing.floodMs || this.work.length || this.workTimer) throw new Error('請等待目前房間請求完成，再建立房間。')
+    if (this.views.size >= MAX_ROOMS) throw new RoomCreationError('make_tab_limit', '最多同時開啟 8 個對話，請先關閉一個分頁再開房。')
+    if (Date.now() - this.lastQueryAt < this.timing.floodMs || this.work.length || this.workTimer) throw new RoomCreationError('make_busy', '請等待目前房間請求完成，再建立房間。')
     try {
       if (!this.creationStore) throw new Error('No recovery store')
       this.creationStore.begin(this.username, this.creation.requestId, this.previousCreationId)
       this.creationOperation = this.operations.begin(source, 'make', null, 0, this.generation, '!mp make')
     } catch {
       this.creation = { ...this.creation, status: 'blocked', message: '無法保存開房記錄，或其他視窗已開房。本次指令未送出，請重新登入後核對。' }
-      this.publish(); throw new Error(this.creation.message!)
+      this.publish(); throw new RoomCreationError('make_storage', this.creation.message!)
     }
     this.creationJoins.clear()
     this.creationName = name

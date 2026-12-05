@@ -1,4 +1,5 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
+import { Server, type AddressInfo, type ListenOptions } from 'node:net'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -19,10 +20,24 @@ import type { OclrSession } from '../src/main/oclr.ts'
 import { id, subject } from './fixtures/oclr.ts'
 import { exhibitionPanel } from './fixtures/exhibition-panel.ts'
 
+// Bind the actual bridge listeners on ephemeral ports so a running desktop can keep its projection.
+function isolatedPorts(t: TestContext) {
+  const servers = new Map<number, Server>()
+  const listen = Server.prototype.listen
+  t.mock.method(Server.prototype, 'listen', function(this: Server, options: ListenOptions) {
+    assert.equal(options.host, '127.0.0.1')
+    assert.ok(options.port === localPort || options.port === localTlsPort)
+    servers.set(options.port, this)
+    return listen.call(this, {...options, port:0})
+  })
+  return (port: number) => (servers.get(port)!.address() as AddressInfo).port
+}
+
 test(
   'paired loopback queues once and reports receipts even after a lost acknowledgement',
   { timeout: 10000 },
   async (t) => {
+    const portFor = isolatedPorts(t)
     const panel = panelSchema.parse(exhibitionPanel()).data
     const fixtureId = panel.workspace.fixture.id
     const state = {
@@ -69,7 +84,7 @@ test(
       roomId,
       ircUsername: subject.username,
     })
-    const url = 'ws://127.0.0.1:' + localPort + '/oclr-irc/v1'
+    const url = 'ws://127.0.0.1:' + portFor(localPort) + '/oclr-irc/v1'
     const foreign = new WebSocket(url, { origin: 'https://other.example.test' })
     await assert.rejects(once(foreign, 'open'), /401/)
     const unpaired = new WebSocket(url, { origin })
@@ -251,6 +266,7 @@ test('local pick plans use the saved team, map, mods and preparation timer', () 
 })
 
 test('trusted WSS pairs with the same account and excludes a second WS controller', async (t) => {
+  const portFor = isolatedPorts(t)
   const directory = mkdtempSync(join(tmpdir(), 'oclr-test-tls-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const cert = join(directory, 'cert.pem'),
@@ -298,7 +314,7 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
     roomId: 0,
     ircUsername: subject.username,
   })
-  const url = 'wss://127.0.0.1:' + localTlsPort + '/oclr-irc/v1'
+  const url = 'wss://127.0.0.1:' + portFor(localTlsPort) + '/oclr-irc/v1'
   await assert.rejects(
     once(new WebSocket(url, { origin }), 'open'),
     /self.signed/i,
@@ -338,8 +354,54 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
     type: 'paired',
     proof: proofs.finishProof,
   })
+  // Exercise pre-creation requests over an actual paired local socket.
+  const queue = async (requestKey: string) => {
+    const id = randomUUID()
+    const reply = new Promise<any>((resolve) => {
+      function onMessage(raw: Buffer) {
+        const value = JSON.parse(raw.toString())
+        if (value.type === 'reply' && value.id === id) {
+          client.off('message', onMessage)
+          resolve(value)
+        }
+      }
+      client.on('message', onMessage)
+    })
+    client.send(
+      JSON.stringify({
+        type: 'request',
+        id,
+        body: { action: 'queue', requestKey, text: '!mp make Local test' },
+      }),
+    )
+    return reply
+  }
+  const tick = (sequence: number, receipts: unknown[] = []) =>
+    bridge.request(fixture, {
+      action: 'sync',
+      sequence,
+      projection: { status: 'connected', messages: [] },
+      receipts,
+    })
+  const requestKey = randomUUID()
+  assert.equal((await queue(requestKey)).ok, true)
+  const blocked = (await tick(1)).value.data.command!
+  assert.equal(blocked.target, 'BanchoBot')
+  assert.equal(bridge.canDispatch(blocked.id), true)
+  await tick(2, [
+    { commandId: blocked.id, status: 'failed', reason: 'make_previous_open' },
+  ])
+  const replay = await queue(requestKey)
+  assert.equal(replay.view.commands[0].recordError, 'relay:make_previous_open')
+  assert.equal((await tick(3)).value.data.command, null)
+  assert.equal((await queue(randomUUID())).ok, true)
+  const next = (await tick(4)).value.data.command!
+  await tick(5, [
+    { commandId: next.id, status: 'unknown', reason: 'reply_timeout' },
+  ])
+  assert.equal((await queue(randomUUID())).reason, 'make_review')
   const duplicate = new WebSocket(
-    'ws://127.0.0.1:' + localPort + '/oclr-irc/v1',
+    'ws://127.0.0.1:' + portFor(localPort) + '/oclr-irc/v1',
     { origin },
   )
   await assert.rejects(once(duplicate, 'open'), /401/)

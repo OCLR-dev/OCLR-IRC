@@ -1,3 +1,5 @@
+import { RoomCreationError } from './room-creation-error.ts'
+import { readMpRoomStatus } from './mp-room-status.ts'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   createServer as createHttpServer,
@@ -384,10 +386,17 @@ export class LocalIrcBridge {
                   view: this.snapshot(),
                 }),
               )
-            } catch {
+            } catch (error) {
               if (socket.readyState === WebSocket.OPEN)
                 socket.send(
-                  JSON.stringify({ type: 'reply', id: input.id, ok: false }),
+                  JSON.stringify({
+                    type: 'reply',
+                    id: input.id,
+                    ok: false,
+                    ...(error instanceof RoomCreationError
+                      ? { reason: error.reason }
+                      : {}),
+                  }),
                 )
             } finally {
               busy = false
@@ -424,6 +433,12 @@ export class LocalIrcBridge {
     }
   }
   private async enqueue(input: z.infer<typeof action>, peer: WebSocket) {
+    const make =
+      input.action === 'queue' && /^!mp make(?:\s|$)/i.test(input.text)
+    const rejectAccess = () =>
+      make
+        ? new RoomCreationError('make_access')
+        : Error('Authorization changed')
     const key = input.action === 'queue' ? input.requestKey : input.eventId
     const signature = JSON.stringify(input)
     const access = this.oclr.state
@@ -434,7 +449,7 @@ export class LocalIrcBridge {
       access.subject?.osuId !== this.subject ||
       access.selectedFixtureId !== this.fixture
     )
-      throw Error('Authorization changed')
+      throw rejectAccess()
     if (this.accepted.has(key)) {
       if (this.accepted.get(key) !== signature) throw Error()
       return
@@ -443,7 +458,7 @@ export class LocalIrcBridge {
       this.accepted.size >= 2000 ||
       this.commands.filter((c) => c.status === 'queued').length > 15
     )
-      throw Error()
+      throw make ? new RoomCreationError('make_busy') : Error()
     // Refresh the saved fixture and current grants, independently of browser input.
     const cached = this.oclr.state
     if (
@@ -453,7 +468,9 @@ export class LocalIrcBridge {
       (input.action === 'queue' &&
         (input.text === '!mp close' || input.text.startsWith('!mp start ')))
     )
-      await this.oclr.readPanel(true)
+      await this.oclr.readPanel(true).catch(() => {
+        throw rejectAccess()
+      })
     const state = this.oclr.state,
       w = state.panel?.workspace
     if (
@@ -465,7 +482,18 @@ export class LocalIrcBridge {
       w.fixture.id !== this.fixture ||
       state.subject?.osuId !== this.subject
     )
-      throw Error()
+      throw rejectAccess()
+    if (make && this.room) throw new RoomCreationError('make_bound_room')
+    if (
+      make &&
+      this.commands.some(
+        (c) =>
+          c.target === 'BanchoBot' &&
+          !(c.status === 'failed' && c.recordError?.startsWith('relay:make_')),
+      )
+    ) {
+      throw new RoomCreationError('make_review')
+    }
     let texts: string[]
     if (input.action === 'sync_selection') {
       if (!this.room) throw Error()
@@ -473,7 +501,7 @@ export class LocalIrcBridge {
     } else {
       if (!this.room) {
         if (!/^!mp make [^\p{Cc}\p{Cf}\u2028\u2029]{1,200}$/u.test(input.text))
-          throw Error()
+          throw make ? new RoomCreationError('make_name') : Error()
       } else if (!isSavedTurnNotice(w, input.text)) {
         if (relayCommand(input.text) !== input.text)
           throw Error('Invalid command')
@@ -528,38 +556,11 @@ export class LocalIrcBridge {
     this.closeCheckAt = Date.now() + 15000
     try {
       const id = Number(c.target.slice(4))
-      const response = await this.fetcher(
-        'https://osu.ppy.sh/community/matches/' + id + '?limit=1',
-        {
-          headers: { Accept: 'application/json' },
-          redirect: 'error',
-          signal: AbortSignal.timeout(6000),
-        },
-      )
-      if (!response.ok) return
-      const data = await response.json()
-      const at = Date.parse(data.match?.end_time)
-      const event = data.events?.at(-1)
-      const closedAt = Number.isFinite(at)
-        ? at
-        : event?.id === data.latest_event_id &&
-            event?.user_id === null &&
-            event?.game == null &&
-            (['match-disbanded', 'match-abandoned'].includes(
-              event?.detail?.type,
-            ) ||
-              (event?.detail?.type === 'other' &&
-                /^(?:DISBAND|ABANDON|(?:The )?match (?:was )?(?:disbanded|abandoned)\.?)$/i.test(
-                  event.detail.text ?? '',
-                )))
-          ? Date.parse(event.timestamp)
-          : NaN
+      const result = await readMpRoomStatus(this.fetcher, id)
       if (
         !this.closed &&
-        data.match?.id === id &&
-        data.current_game_id === null &&
-        closedAt >= Math.floor(c.dispatchedAt / 1000) * 1000 &&
-        closedAt <= Date.now()
+        result.status === 'closed' &&
+        result.at >= Math.floor(c.dispatchedAt / 1000) * 1000
       ) {
         c.status = 'confirmed'
         c.recordError = null
@@ -698,6 +699,7 @@ export class LocalIrcBridge {
           scoreNotices: true,
           namedScoreNotices: true,
           receiptReasons: true,
+          creationReasons: true,
         },
         meta: {
           apiVersion: '1',
