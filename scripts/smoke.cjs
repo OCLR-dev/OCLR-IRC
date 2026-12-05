@@ -129,6 +129,15 @@ async function main() {
   // before testing keyboard focus: a pending query re-renders the busy buttons.
   await until(() => js('window.oclr.snapshot().then(s => s.room?.referee === "listed" && s.room?.syncState === "complete" && !s.pending)'))
   assert.deepEqual(await js('Array.from(document.querySelectorAll(".query-actions button")).map(b => [b.getAttribute("aria-label"), b.textContent.trim(), Boolean(b.querySelector("svg"))])'), [['讀取設定', '', true], ['裁判名單', '', true]])
+  // Inspect the completed join reply before submitting another settings query.
+  // The virtual list can otherwise switch its last settings group between clicks.
+  const settingsReply = 'Array.from(document.querySelectorAll(\'.query-replies[data-query="settings"]\')).at(-1)'
+  await until(() => js(`Boolean((${settingsReply})?.querySelector('summary')?.textContent.includes('7 則'))`))
+  assert.equal(await js(`(${settingsReply}).textContent.includes('Room name:')`), false)
+  await js(`(${settingsReply}).querySelector('summary').click()`)
+  await until(() => js(`Boolean((${settingsReply})?.querySelector('a[href="https://osu.ppy.sh/mp/900000001"]'))`))
+  await js(`(${settingsReply}).querySelector('summary').click()`)
+  await until(() => js(`!(${settingsReply})?.querySelector('a')`))
   const queryIcons = () => js('Array.from(document.querySelectorAll(".query-actions button svg")).map(svg => svg.innerHTML)')
   const idleQueryIcons = await queryIcons()
   assert.equal(new Set(idleQueryIcons).size, 2, 'room settings and referee queries must have distinct icons')
@@ -141,13 +150,6 @@ async function main() {
   pressKey('Return')
   await until(() => sent.slice(beforeSettings).includes('PRIVMSG #mp_900000001 :!mp settings'))
   await until(() => js('document.body.textContent.includes("History 連結相符")'))
-  const settingsReply = 'Array.from(document.querySelectorAll(\'.query-replies[data-query="settings"]\')).at(-1)'
-  await until(() => js(`Boolean((${settingsReply})?.querySelector('summary')?.textContent.includes('7 則'))`))
-  assert.equal(await js(`(${settingsReply}).textContent.includes('Room name:')`), false)
-  await js(`(${settingsReply}).querySelector('summary').click()`)
-  await until(() => js(`Boolean((${settingsReply})?.querySelector('a[href="https://osu.ppy.sh/mp/900000001"]'))`))
-  await js(`(${settingsReply}).querySelector('summary').click()`)
-  await until(() => js(`!(${settingsReply})?.querySelector('a')`))
   await until(() => js('document.querySelectorAll(".player-slot").length === 16'))
   assert.equal(await js('document.querySelector(".player-slots header").textContent.includes("準備 1 / 2")'), true)
   assert.equal(await js('document.querySelectorAll(".player-slot.vacant").length'), 14)
