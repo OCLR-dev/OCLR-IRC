@@ -2,7 +2,7 @@ import { isBpNotice, isScoreNotice } from '../shared/bp-notice.ts'
 import { AccountPairing } from './account-pairing.ts'
 import { z } from 'zod'
 import { envelope, uuid } from '../shared/oclr-contracts.ts'
-import { relayCommand, relayReply } from '../shared/relay-command.ts'
+import { hasWebsiteRefereeAccess, relayCommand, relayReply } from '../shared/relay-command.ts'
 import type { Message, Snapshot } from '../shared/types.ts'
 import type { OclrSession } from './oclr.ts'
 import type { IrcSession } from './irc.ts'
@@ -132,7 +132,7 @@ export class OclrRelay {
     // An idle receiver can connect even if a prior room needs review.
     // Only dispatching a new make requires verifying any previous room.
     const preparing = !this.hasMatchRoom(irc)
-    if (!state.subject || !state.selectedFixtureId || irc.connection !== 'online' || (!preparing && (!irc.room?.joined || irc.room.kind !== 'match' || irc.room.binding !== 'verified' || irc.room.referee !== 'listed')) || normalize(irc.username) !== normalize(state.subject.username)) throw new OclrError('RELAY_ROOM_NOT_READY')
+    if (!state.subject || !state.selectedFixtureId || irc.connection !== 'online' || (!preparing && !hasWebsiteRefereeAccess(irc.room)) || normalize(irc.username) !== normalize(state.subject.username)) throw new OclrError('RELAY_ROOM_NOT_READY')
     const subjectId = state.subject.osuId, fixtureId = state.selectedFixtureId
     const roomId = preparing ? 0 : irc.room!.id, roomEpoch = preparing ? 0 : irc.room!.epoch, username = normalize(irc.username)
     const generation = ++this.generation
@@ -143,7 +143,7 @@ export class OclrRelay {
       const reply = replySchema.parse(response.value).data
       if (generation !== this.generation) return
       const current = this.irc.state, website = this.oclr.state
-      if (!this.pairingReady() || generation !== this.generation || website.subject?.osuId !== subjectId || normalize(website.subject?.username ?? '') !== username || website.selectedFixtureId !== fixtureId || website.panelState !== 'fresh' || current.connection !== 'online' || (preparing ? this.hasMatchRoom(current) : current.room?.id !== roomId || current.room.epoch !== roomEpoch || !current.room.joined || current.room.binding !== 'verified' || current.room.referee !== 'listed') || normalize(current.username) !== username) throw new Error('Binding identity changed')
+      if (!this.pairingReady() || generation !== this.generation || website.subject?.osuId !== subjectId || normalize(website.subject?.username ?? '') !== username || website.selectedFixtureId !== fixtureId || website.panelState !== 'fresh' || current.connection !== 'online' || (preparing ? this.hasMatchRoom(current) : !hasWebsiteRefereeAccess(current.room) || current.room.id !== roomId || current.room.epoch !== roomEpoch) || normalize(current.username) !== username) throw new Error('Binding identity changed')
       if (reply.sequence !== 0 || reply.command !== null) throw new Error('Unexpected bind response')
       this.binding = {
         subjectId, fixtureId, connectionId: reply.connectionId, roomId, roomEpoch, username, sequence: 0,
@@ -167,7 +167,9 @@ export class OclrRelay {
       const irc = this.irc.state, same = this.sameRoom(irc)
       if (this.pending && (!same || irc.connection !== 'online' || performance.now() >= this.pending.deadline)) { this.receipts.push({commandId: this.pending.id, status: 'unknown', reason: same && irc.connection === 'online' ? 'reply_timeout' : 'target_changed'}); this.pending = null }
       let createdRoomId: number | undefined
-      if (this.creation && this.creation.generation === this.irc.sessionGeneration && this.creation.roomId === irc.creation.roomId && irc.creation.status === 'created' && irc.creation.roomId === irc.room?.id && irc.room.joined && irc.room.binding === 'verified' && irc.room.referee === 'listed') {
+      if (same && this.creation && this.creation.generation === this.irc.sessionGeneration &&
+          irc.creation.status === 'created' && this.creation.roomId === irc.creation.roomId &&
+          hasWebsiteRefereeAccess(irc.room) && irc.room.id === irc.creation.roomId) {
         createdRoomId = irc.room.id; binding.roomId = irc.room.id; binding.roomEpoch = irc.room.epoch
         this.oclr.updateRelay({status: 'connected', roomId: binding.roomId, error: null})
       }

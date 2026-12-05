@@ -274,7 +274,7 @@ test('creation receiver sends make to BanchoBot once without an existing room, n
   } finally { await f.relay.stop() }
 })
 
-test('observed created room becomes the relay target only after JOIN and referee checks', async () => {
+test('the relay binds a confirmed new room after JOIN and listrefs without settings', async () => {
   const f = harness(); f.irc.state.room = null as any
   ;(f.irc as any).createWebsiteRoom = (_input: unknown, dispatch: () => void) => { dispatch(); f.irc.state.creation.status = 'awaiting' }
   try {
@@ -282,12 +282,22 @@ test('observed created room becomes the relay target only after JOIN and referee
     await until(() => f.irc.state.creation.status === 'awaiting')
     f.irc.state.creation = {status: 'created', requestId: id(81), roomId: 456} as any
     f.irc.emit('room-created', {source: 'oclr', requestId: id(80), generation: 1, roomId: 456})
-    f.irc.emit('state')
-    await until(() => f.requests.filter(r => r.action === 'sync').length >= 2)
-    assert.equal(f.requests.some(r => r.roomId === 456), false)
-    f.irc.state.room = {id: 456, epoch: 2, joined: true, kind: 'match', binding: 'verified', referee: 'listed'}
     f.command(null)
+    const room = {id: 456, epoch: 2, joined: true, kind: 'match', binding: 'unknown', referee: 'listed'}
+    for (const unready of [
+      {...room, id: 457},
+      {...room, joined: false},
+      {...room, referee: 'unknown'},
+      {...room, binding: 'mismatch'},
+    ]) {
+      f.irc.state.room = unready
+      const count = f.requests.length
+      await until(() => f.requests.length > count)
+      assert.equal(f.requests.some(r => r.roomId === 456), false)
+    }
+    f.irc.state.room = room
     await until(() => f.requests.some(r => r.roomId === 456))
+    assert.equal(f.oclr.state.relay.roomId, 456)
     f.command({id: id(93), text: '!mp map 42', target: '#mp_456'})
     await until(() => f.writes.length === 1)
     assert.equal(f.writes[0].roomId, 456)
@@ -645,19 +655,20 @@ test('pre-creation relay still requires an available panel and rejects a hidden 
   }
 })
 
-test('a pending Mods command waits for manual room verification without requesting any settings reads', async t => {
+test('a pending Mods command waits for room readiness without requesting any settings reads', async t => {
   const f = harness()
   let clock = 0, reads = 0
   t.mock.method(performance, 'now', () => clock += 1000)
-  let manuallyVerified = false, checked = false
-  f.irc.relayReady = () => { checked = true; return manuallyVerified }
+  let ready = false, checked = false
+  f.irc.state.room.binding = 'unknown'
+  f.irc.relayReady = () => { checked = true; return ready }
   f.irc.relayRefresh = () => { reads++ }
   try {
     await f.relay.start()
     f.command({id: id(131), text: '!mp mods NF HR', target: '#mp_123'})
     await until(() => checked)
     assert.equal(f.writes.length, 0)
-    manuallyVerified = true
+    ready = true
     await until(() => f.requests.some(request => request.receipts?.some((r: any) => r.status === 'sent')))
     assert.equal(reads, 0)
     assert.equal(f.writes.length, 1)

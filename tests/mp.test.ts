@@ -194,16 +194,18 @@ test('explicit mods replacement does not require old mods but start still does',
 test('a relayed map reply permits the following Mods command without reading settings', async () => {
   const f = await fixture()
   try {
-    await f.refresh()
-    const before = f.sent.filter(line => line.endsWith(':!mp settings')).length
+    await until(() => f.session.relayReady(f.target(), '!mp map 456'))
+    assert.equal(f.session.state.room?.binding, 'unknown')
     const mods = '!mp mods NF HD'
     f.session.relaySend({ ...f.target(), text: '!mp map 456' })
-    assert.equal(f.session.relayReady(f.target(), mods), false)
-    f.peer().write(':BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/456 Synthetic\n')
+    assert.equal(f.session.relayBlocked(f.target(), mods), true)
     await until(() => f.session.relayReady(f.target(), mods))
+    assert.throws(() => f.session.relaySend({ ...f.target(), text: mods }))
+    f.peer().write(':BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/456 Synthetic\n')
+    await until(() => !f.session.relayBlocked(f.target(), mods))
     f.session.relaySend({ ...f.target(), text: mods })
     await until(() => f.sent.includes(`PRIVMSG #mp_9 :${mods}`))
-    assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, before)
+    assert.equal(f.sent.some(line => line.endsWith(':!mp settings')), false)
   } finally { await f.close() }
 })
 
@@ -402,14 +404,14 @@ test('trusted countdowns, cancellation, external start and reconnect do not repl
 })
 
 
-test('website relay uses intent-specific empty-room evidence without bypassing send checks', async () => {
+test('website relay permits configuration and timers while blocking a known empty start', async () => {
   for (const text of ['!mp map 75', '!mp timer 30', '!mp aborttimer']) {
     const f = await fixture(true)
     try {
       await f.refresh()
       assert.equal(f.session.relayReady(f.target(), text), true)
       assert.equal(f.session.relayReady(f.target(), '!mp start 5'), false)
-      assert.equal(f.session.relayReady(f.target(), '!mp mods HD'), false)
+      assert.equal(f.session.relayReady(f.target(), '!mp mods HD'), true)
       assert.equal(f.session.relayReady(f.target(), 'PASS invalid'), false)
       assert.throws(() => f.session.relaySend({ ...f.target(), text: '!mp start 5' }))
       f.session.relaySend({ ...f.target(), text })
@@ -421,13 +423,12 @@ test('website relay uses intent-specific empty-room evidence without bypassing s
   }
 })
 
-test('website explicit Mods replacement tolerates omitted old Mods, but start remains blocked', async () => {
+test('website relay does not require existing Mods to replace them or prepare a start', async () => {
   const f = await fixture('no-mods')
   try {
     await f.refresh()
     assert.equal(f.session.relayReady(f.target(), '!mp mods HD'), true)
-    assert.equal(f.session.relayReady(f.target(), '!mp start 5'), false)
-    assert.throws(() => f.session.relaySend({ ...f.target(), text: '!mp start 5' }))
+    assert.equal(f.session.relayReady(f.target(), '!mp start 5'), true)
     f.session.relaySend({ ...f.target(), text: '!mp mods HD' })
     await until(() => f.sent.includes('PRIVMSG #mp_9 :!mp mods HD'))
     assert.equal(f.sent.filter(line => line === 'PRIVMSG #mp_9 :!mp mods HD').length, 1)
@@ -476,11 +477,11 @@ test('empty room relay can add referees without a map and blocks pending operati
   } finally {await f.close()}
 })
 
-test('BP notification uses only the current verified room and cannot become a command gateway', async () => {
+test('BP notification uses the current joined room and verified referee without settings', async () => {
   const f = await fixture()
   try {
     const text = '[OCLR BP #2] BAN NM1 | Synthetic | https://osu.ppy.sh/b/10001'
-    await f.refresh()
+    await until(() => f.session.relayNoticeReady(f.target()))
     for (const invalid of ['!mp start 1', text + '\n!mp abort', text.replace('osu.ppy.sh', 'invalid.test')]) assert.throws(() => f.session.relayNotice({...f.target(), text: invalid}))
     assert.throws(() => f.session.relayNotice({...f.target(), roomEpoch: -1, text}))
     const operations = f.session.state.operations!.records.length
@@ -488,6 +489,7 @@ test('BP notification uses only the current verified room and cannot become a co
     await until(() => f.sent.includes(`PRIVMSG #mp_9 :${text}`))
     assert.equal(f.session.state.operations!.records.length, operations)
     assert.equal(f.sent.filter(line => line.includes('[OCLR BP #2]')).length, 1)
+    assert.equal(f.sent.some(line => line.endsWith(':!mp settings')), false)
   } finally {await f.close()}
 })
 
@@ -545,27 +547,25 @@ test('BP notice readiness fences pending reads, cooldown and queued reads withou
 })
 
 
-test('website close keeps scoped room checks and cannot interrupt a map or countdown', async () => {
+test('website close keeps scoped room checks without settings and cannot interrupt a map or countdown', async () => {
   const f = await fixture()
   try {
-    assert.throws(() => f.session.relaySend({...f.target(), text: '!mp close'}))
-    await f.refresh()
+    await until(() => f.session.relayReady(f.target(), '!mp close'))
     assert.throws(() => f.session.relaySend({...f.target(), roomEpoch: -1, text: '!mp close'}))
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :The match has started!\n')
     await until(() => f.session.state.room?.phase === 'playing')
     assert.throws(() => f.session.relaySend({...f.target(), text: '!mp close'}))
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :The match has finished!\n')
     await until(() => f.session.state.room?.phase !== 'playing')
-    await f.refresh()
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :Queued the match to start in 10 seconds\n')
     await until(() => f.session.state.room?.startCountdown?.status === 'active')
     assert.throws(() => f.session.relaySend({...f.target(), text: '!mp close'}))
     f.peer().write(':BanchoBot PRIVMSG #mp_9 :Aborted the match start timer\n')
     await until(() => f.session.state.room?.startCountdown?.status === 'cancelled')
-    await f.refresh()
     f.session.relaySend({...f.target(), text: '!mp close'})
     await until(() => f.sent.includes('PRIVMSG #mp_9 :!mp close'))
     assert.equal(f.sent.filter(line => line.endsWith(':!mp close')).length, 1)
     assert.ok(f.session.state.messages.some(m => m.text === '!mp close' && m.delivery === 'unconfirmed'))
+    assert.equal(f.sent.some(line => line.endsWith(':!mp settings')), false)
   } finally { await f.close() }
 })

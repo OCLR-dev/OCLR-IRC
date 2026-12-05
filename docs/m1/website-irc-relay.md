@@ -9,10 +9,10 @@
 ## 本機測試
 
 1. `npm ci`，然後 `OCLR_SERVER_ORIGIN=http://localhost:3001 npm run dev`（網站亦須配置相同 APP_URL）。預設正式 origin 為 `https://oclr.org`；環境變數只由 Main 讀取，允許 HTTPS 或明確的 localhost／127.0.0.1 HTTP，不開放 Renderer 任意主機。
-2. 在「房間記錄」以本人 IRC 專用密碼登入，建立或加入 MP 房間，讀取完整設定和裁判名單。開房仍由本機操作。
+2. 在「房間記錄」以本人 IRC 專用密碼登入。加入 MP 房間時，本機會自動查詢一次裁判名單。
 3. 在「連接 OCLR」選擇透過瀏覽器登入；在網站完成 osu! 登入，核對比對碼並同意四個 scope（原三個只讀 scope 加 `referee:relay`）。
-4. 選本人獲派場次，再按「將目前房間投影到網站」。Main 會自動核對已登入 IRC 與 OCLR 帳號名稱（忽略大小寫、空格與底線等價），不需人工配對勾選；名稱須相符，選中房間須有 History ID 觀測及裁判名單證據。
-5. 網站執裁頁顯示同一房間的訊息；網站送出命令後，由本機核對房間、最新設定及裁判權限，才送往既有 IRC socket。
+4. 選本人獲派場次，再按「連接網站 IRC」。Main 會自動比對已登入的 IRC 與 OCLR 帳號名稱（忽略大小寫、空格與底線等價）。已加入的房間須核對本人列於裁判名單。也可以先連接，再從網站開房。
+5. 網站執裁頁顯示同一房間的訊息。發送指令前，本機會重新核對房間、連線世代與裁判資格。
 6. 在本機停止投影、切換房間或場次、登出或休眠均停用轉送。同步失敗必須重新綁定；不會自動重送任何指令。
 
 ## 本機 WebSocket（預設）
@@ -37,7 +37,7 @@
 
 網站領取命令前標記 sending，本機驗證前標記 consumed；不重送遺失回應的交換、不重複執行同一 command ID。每次僅一個待確認命令，15秒無明確回覆標記 unknown。失去同步不自動恢復命令傳送。
 
-本機會在傳送前讀取失效的設定與裁判名單（最長8秒），仍無法確認則拒絕。只接受 `map/set/invite/addref/timer/start/abort/aborttimer/mods/close` 的有限語法，禁止 raw IRC、password、make 或控制字元。`addref` 的房主限制仍由 Bancho 執行，網站角色不授予該權限。
+本機以 IRC 加入狀態、房號與裁判名單核對網站綁定及轉送。未讀取或已過期的設定無須補查。若已知 History 與房號不符，會拒絕派送。若裁判已手動發出查詢，轉送沿用既有 IRC 佇列及節流。只接受 `map/set/invite/addref/timer/start/abort/aborttimer/mods/close` 的有限語法。已知遊戲進行中或有開賽倒數時，仍阻擋會與比賽衝突的房間操作。開賽前仍由裁判核對玩家、地圖與 Mods。`addref` 的房主限制由 Bancho 執行。
 
 目前只有含相同 beatmap ID 的後續 BanchoBot `Beatmap changed to:` 回覆，以及明確 abort/aborttimer 回覆會自動標記 confirmed；其他命令的真實回覆仍投影到網站，但不猜測成功。相同房間之外、非 BanchoBot、早於送出的訊息不能確認。地圖回覆作為 BP 確認證據由網站再次核對，不直接發布賽果。
 
@@ -61,7 +61,7 @@ relay 現在要求綁定房間仍為已加入的比賽房間。離開或被移�
 
 ## 新建空房的逐指令檢查
 
-2026-10-30 真實 Test1／#mp_122090631 的 settings 只包含房名、History、模式與 Players: 0。網站換圖排隊後原本會失敗且不送線，因為 relayReady／relaySend 未將已驗證命令傳入既有 Main 證據檢查。現在轉送與手動操作沿用同一逐指令要求：換圖不依賴舊地圖／Mods、timer／aborttimer 不依賴地圖／Mods、明確替換 Mods 不依賴舊 Mods；start 維持完整觀測要求。送線前仍重新驗證，不因準備檢查成功而跳過房間、世代、裁判或 freshness。
+2026-10-30 真實 Test1／#mp_122090631 的 settings 只包含房名、History、模式與 Players: 0。當時的修復讓轉送依命令種類使用所需的設定欄位。目前網站轉送使用上方的房間與裁判名單核對流程，換圖和 Mods 依 BanchoBot 的回覆核對。
 
 合成驗證：152 項核心測試、typecheck 與完整 Electron smoke 通過；新增真實 IrcSession＋本機模擬 IRC 測試，核對空房指令各送一次、非法指令及資料不足的 start 被拒絕、送出不把省略資料變成已知。
 
@@ -69,7 +69,7 @@ relay 現在要求綁定房間仍為已加入的比賽房間。離開或被移�
 
 本次使用者明確要求網站直接開房，新增 relay bind `roomId: 0` 作為開房指令的內部接收狀態，不需先有 MP 房間。桌面仍須正式授權、本人場次、fresh panel、已核對的帳號配對、online IRC，並在本機明確啟用連線。自 2026-11-10 起，既有／未確認的開房記錄只阻擋新的網站開房指令，仍可建立接收連線。網站一次只排一筆 `!mp make <1–200字房名>`，目標固定 BanchoBot。一般房間 relay 禁止 make。
 
-Main 使用原有 createRoom 的送前持久化、節流、可信 BanchoBot 回覆與 JOIN 流程，消耗 command ID 後不重送。已建立的房間立即排除 IRC journal；只有加入、History 與 listrefs 核對完成，才在下一筆 sync 帶正整數 `roomId`，將同一接收連線轉為房間投影。網站只允許原 roomId 0 且有已派送 make 的連線進行這項轉換；既有房間不能切換為另一房號。開房 receipt 保守標記 unknown，實際房間由本機與投影核對，不捏造 Bancho 回覆證據。
+Main 使用原有 createRoom 的送前持久化、節流、可信 BanchoBot 回覆與 JOIN 流程，消耗 command ID 後不重送。已建立的房間立即排除 IRC journal。BanchoBot 確認本次開房、IRC 加入相同房號且 listrefs 核對本人裁判資格後，下一筆 sync 帶正整數 `roomId`，將同一接收連線轉為房間投影。這個轉換無須讀取 `!mp settings`。若已讀到互相矛盾的 History，仍阻擋綁定。網站只允許原 roomId 0 且有已派送 make 的連線進行這項轉換；既有房間不能切換為另一房號。開房 receipt 保守標記 unknown，實際房間由本機與投影核對。
 
 此修改需網站與桌面一起更新；不部署、不進行真實 Bancho 操作。契約相容修復保留 unknown enum、身份及權限拒絕；不以 cookie 替代桌面 token。
 
@@ -87,7 +87,7 @@ macOS 打包在 Info.plist 註冊 URL scheme（Packager protocols）；Windows �
 
 本次使用者確認網站 timer 顯示 unknown 時房間沒有開始倒數。修正 Main 在派送前就設 pending 的錯誤：只有通過所有本機檢查、operation begin 與送前記錄，進入 socket write 邊界才建立待回覆狀態。未送出拒絕為 failed，socket write 的模糊結果仍為 unknown，不重送。
 
-relay 現會先檢查共同操作佇列，未核對的舊操作不再等 8 秒或冒稱已送出；網站可看到「先至本機操作記錄核對」等具體原因。既有 unknown 不會自動清除或重送，需人工核對。addref／invite／set 使用房間層最低觀測，不要求與這些命令無關的 beatmap／Mods；仍需 History、模式、Players／槽位、近期 settings 與本人 listrefs。網站角色不授予 Bancho 房主權限。
+relay 會先檢查共同操作佇列。既有 unknown 需要人工核對，程式不會自動清除或重送。addref／invite／set 使用相同的房間與裁判名單核對流程。
 
 新增 timer 與 addref 的有限回覆確認：timer 必須是送出後同房 BanchoBot 的原請求秒數（支援分鐘＋秒），後續不同秒數 tick／Countdown finished 不確認；addref 必須是相同正規化目標名稱的 Added ... to the match referees。Operations 與 relay 共用比對，觀測到對應回覆後解除該筆阻擋；不宣稱可排除外部裁判剛好做同操作。網站仍核對 sender／target／新 message ID／投影證據。
 
@@ -99,7 +99,7 @@ bind 回應可附 receiptReasons:true；只有收到此能力的新桌面才送�
 
 網站保存 BP 後可排定自動同步：Ban 發送固定格式的 BP 通知；Pick／TB 依序通知、換圖與套用本輪已保存的 Mods／NF；撤回則通知修正。網站以保存事件 UUID 去重及伺服器生成內容，BP 保存與 IRC 結果獨立。網站更新需要 migration 0066；桌面更新以 bind 回應 `bpSync:true` 與 sync 請求 `bpSync:true` 協商能力，舊網站不收到新欄位，舊桌面不接收自動計畫。
 
-Main 僅讓固定 `[OCLR BP #數字]`、操作／圖池編號／隊名與官方譜面連結格式走 `relayNotice`，另核對當前房間 epoch、加入／History／裁判及帳號配對。通知沿用既有 chatText 的命令阻擋、UTF-8 長度與全連線節流，不放寬一般聊天成為命令入口，也不建立一筆會等待 Bancho 效果的 MP 操作。通知 handed-to-local-transport 以 `notified` 回報，不冒稱伺服器已收到或房間已變更。
+Main 僅讓固定 `[OCLR BP #數字]`、操作／圖池編號／隊名與官方譜面連結格式走 `relayNotice`，並核對當前房間 epoch、IRC 加入、裁判名單與帳號配對。通知沿用既有 chatText 的命令阻擋、UTF-8 長度與全連線節流。交給本機傳輸後以 `notified` 回報。
 
 換圖／Mods 沿用原 MP 驗證、送前消耗 ID、共同操作阻擋及未知結果不重送。網站計畫只在上一筆成功後派送下一筆。有限 Mods 回覆比對使用 `Enabled ... / Disabled all mods, enabled/disabled FreeMod`；Mods 集合及 Freemod 必須一致，僅在 FreeMod 啟用時容許省略已請求的全域 NF（見下方 #118）。未知名稱、其他集合、其他房間或舊回覆不能確認。格式參考 [bancho.js 的 BanchoLobbyRegexes](https://github.com/ThePooN/bancho.js/blob/master/lib/Multiplayer/BanchoLobbyRegexes.js)。
 
@@ -111,13 +111,13 @@ Main 僅讓固定 `[OCLR BP #數字]`、操作／圖池編號／隊名與官方�
 
 ## 2026-11-04：BP 通知等待與 NF FreeMod 回覆（#118）
 
-尚未送出的合法 BP 通知會先等待目前房間的 settings／listrefs 與全連線節流完成，最多八秒。等待期間持續核對帳號配對、房間與 epoch；停止、切房或登入世代變更會放棄原通知。送出後納入相同節流時鐘；已嘗試寫線的未知結果不重送。超時仍回報未送出的 room_checks，而非無限排隊。
+尚未送出的合法 BP 通知會等待同一房間的裁判資格與 IRC 節流。等待期間持續核對帳號配對、房間與 epoch。停止、切房或登入世代變更會放棄原通知。已嘗試寫線的未知結果不重送，等候逾時回報 `room_checks`。
 
 主辦提供 `!mp mods NF Freemod` 的 BanchoBot 回覆為 `Disabled all mods, enabled FreeMod`。桌面與網站 #784 同步容許 FreeMod 啟用時僅省略已請求的全域 NF，其餘 Mods（包括速度 Mods）仍逐項核對。此確認只證明房間設定，不證明玩家個人已選 NF，也不放寬開賽或正式成績審核。詳細合成驗證與限制見 [#118 驗證](bp-relay-reliability-2026-11-04.md)。
 
 Main 提供固定來源的內部 createWebsiteRoom，relay 與候選 FixtureCreation 共用；既有 renderer createRoom 仍固定 manual，不能靠輸入 source 變更來源。網站操作僅記憶體保存，最小 room-creation.sqlite 防重送資料仍在送線前保存。操作記錄初始化失敗會同步鎖定開房，不能留下可再次提交的假狀態。
 
-可信且匹配本次房名的開房回覆在產生第一則房間訊息前觸發 Main 隱私事件；即使停止 relay／清除網站操作上下文，仍排除該房間 IRC-only 日誌。relay 以原 requestId、IRC generation 與來源核對 Main 的完成事件，JOIN／History／listrefs 通過後才轉換投影房號；其他來源、舊世代與另一筆開房不能被誤綁。這不新增完整 context 的生產入口。
+可信且匹配本次房名的開房回覆在產生第一則房間訊息前觸發 Main 隱私事件；即使停止 relay／清除網站操作上下文，仍排除該房間 IRC-only 日誌。relay 以原 requestId、IRC generation 與來源核對 Main 的完成事件，JOIN 與 listrefs 通過後才轉換投影房號。其他來源、舊世代與另一筆開房不能被誤綁。這不新增完整 context 的生產入口。
 
 網站 make 嘗試送出前亦將本次 IRC 登入的 BanchoBot 私訊列為不保存：逾時或重複的開房回覆會成為一般 Bot 私訊，仍可能包含場次房名，不能因此落盤。排除比對使用 IRC 名稱正規化，大小寫差異不能繞過；其他一般聊天保存不受影響。候選 FixtureCreation 同樣只在送線邊界建立 pending，送前儲存拒絕為 failed，已嘗試傳送才可能 unknown。
 

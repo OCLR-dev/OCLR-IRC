@@ -29,8 +29,8 @@ export function publicOclrError(error: unknown): string {
     RELAY_ACCOUNT_REQUIRED: '請先連接 IRC 與 OCLR，並使用相同 osu! 帳號。',
     RELAY_FIXTURE_REQUIRED: '請先選擇 OCLR 場次，再連接網站 IRC。',
     RELAY_PANEL_NOT_READY: '場次面板尚未取得有效資料，請重新整理場次後再連接。',
-    RELAY_ROOM_NOT_READY: '請在 IRC 選取已加入的比賽房間，並讀取完整設定與裁判名單後再連接。',
-    RELAY_LOCAL_NOT_READY: '請先登入相同 osu! 帳號，選擇 OCLR 場次，並在 IRC 加入房間、讀取設定與裁判名單。',
+    RELAY_ROOM_NOT_READY: '請在 IRC 選取已加入的比賽房間，並確認你在裁判名單中。',
+    RELAY_LOCAL_NOT_READY: '請使用相同 osu! 帳號登入、選擇 OCLR 場次，並連接目前房間的網站 IRC。',
     CANCELLED: '操作已取消。',
     SERVICE_UNAVAILABLE: '無法確認 OCLR 回應，請稍後重試；若正在登入或更新憑證，需重新授權。'
   }

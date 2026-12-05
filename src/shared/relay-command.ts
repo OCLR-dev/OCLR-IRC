@@ -1,5 +1,10 @@
 import { countdownEvent, type CountdownEvent } from './countdown.ts'
 import { validateModCombination } from './mp-command.ts'
+import type { Room } from './types.ts'
+
+export function hasWebsiteRefereeAccess(room: Room | null): room is Room {
+  return room?.kind === 'match' && room.joined && room.referee === 'listed' && room.binding !== 'mismatch'
+}
 
 /** Website relay commands are bounded MP commands, never raw IRC or credentials. */
 export function relayCommand(value: unknown): string {
@@ -51,7 +56,7 @@ function confirmsCountdown(kind: CountdownEvent['kind'], seconds: number, reply:
 }
 
 /** Observe the effect mentioned in the chat reply, including a scheduled start or a sent invite. */
-export function confirmsTypedCommand(command: string, reply: string): boolean {
+export function confirmsCommandReply(command: string, reply: string): boolean {
   if (relayReply(command, reply) === 'confirmed') return true
   if (command === '!mp start') return /^The match has started[!.]?$/.test(reply)
   const start = /^!mp start ([1-9]\d{0,3})$/.exec(command)

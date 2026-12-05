@@ -125,6 +125,23 @@ test('typed !mp set checks every requested setting and only accepts BanchoBot in
   } finally { await f.close() }
 })
 
+test('website relay updates the original !mp set row from the BanchoBot reply', async () => {
+  const f = await fixture()
+  try {
+    const target = f.target()
+    const command = '!mp set 2 3 16'
+    const reply = 'Changed match settings to 16 slots, TeamVs, ScoreV2'
+    await until(() => f.session.relayReady(target, command))
+    f.session.relaySend({...target, text: command})
+    const row = () => f.session.state.messages.find(message => message.kind === 'self' && message.text === command)
+    assert.equal(row()?.delivery, 'unconfirmed')
+    f.peer().write(`:BanchoBot PRIVMSG #mp_9 :${reply}\n`)
+    await until(() => f.session.state.messages.some(message => message.kind === 'bot' && message.text === reply))
+    assert.equal(row()?.delivery, 'observed')
+    assert.equal(f.sent.some(message => message.line.endsWith(':!mp settings')), false)
+  } finally { await f.close() }
+})
+
 test('typed !mp addref and !mp invite check the named recipient without inferring player arrival', async () => {
   const f = await fixture()
   try {

@@ -12,7 +12,7 @@ import type { MapProfile, MapPlanPreview } from '../shared/map-profile.ts'
 import { Operations } from './operations.ts'
 import type { OperationStore } from './operation-store.ts'
 import { countdownEvent } from '../shared/countdown.ts'
-import { confirmsTypedCommand, relayCommand, relayReply } from '../shared/relay-command.ts'
+import { confirmsCommandReply, hasWebsiteRefereeAccess, relayCommand, relayReply } from '../shared/relay-command.ts'
 import { mpCommand } from '../shared/mp-command.ts'
 import net from 'node:net'
 import { BANCHO_DESTINATION, ProxyConnectionError } from './network.ts'
@@ -39,7 +39,7 @@ interface RoomView {
   timer: ReturnType<typeof setTimeout> | null
 }
 const MAX_ROOMS = 8
-const CHAT_COMMAND_REPLY_MS = 15000
+const MP_COMMAND_REPLY_MS = 15000
 const refereeListHeader = /^(?:Match referees|Referees):\s*(.*)$/
 interface Timing { retryBaseMs: number; retryMaxMs: number; stableMs: number; floodMs: number; queryMs: number; creationMs: number; loginMs: number; heartbeatMs: number; heartbeatTimeoutMs: number }
 const defaults: Timing = { retryBaseMs: 1000, retryMaxMs: 30000, stableMs: 60000, floodMs: 1000, queryMs: 8000, creationMs: 15000, loginMs: 15000, heartbeatMs: 30000, heartbeatTimeoutMs: 15000 }
@@ -57,7 +57,7 @@ export class IrcSession extends EventEmitter {
   private loginTimer: ReturnType<typeof setTimeout> | null = null
   private auth: { username: string; password: string } | null = null
   private nextMessage = 0
-  private typedCommands = new WeakMap<Message, { epoch: number; deadline: number }>()
+  private commandReplies = new WeakMap<Message, { epoch: number; deadline: number }>()
   private lastQueryAt = 0
   private roomEpoch = 0
   private departing = new Set<string>()
@@ -86,7 +86,6 @@ export class IrcSession extends EventEmitter {
   private durationLookup: (id: number) => Promise<number | null>
   private durationRequests = new WeakMap<RoomView, string>()
   private settingsEvidence = new WeakMap<RoomView, ReturnType<SettingsCollector['observations']>>()
-  private relayedMap = new WeakMap<RoomView, { command: string; evidence: ReturnType<SettingsCollector['observations']>; confirmed: boolean }>()
   private refereeRequested = new WeakSet<RoomView>()
   private creationJoins = new Set<string>()
   private creationTimer: ReturnType<typeof setTimeout> | null = null
@@ -148,19 +147,24 @@ export class IrcSession extends EventEmitter {
     }
     return message
   }
-  private observeTypedCommand(view: RoomView, reply: string) {
+  private trackCommandReply(view: RoomView, message: Message) {
+    if (view.room.kind === 'match' && /^!mp +(?:set|addref|invite|timer|map|mods|start|abort)(?: +|$)/i.test(message.text)) {
+      this.commandReplies.set(message, { epoch: view.room.epoch, deadline: performance.now() + MP_COMMAND_REPLY_MS })
+    }
+  }
+  private observeCommandReply(view: RoomView, reply: string) {
     if (!/^(?:Changed |Added |Invited |Countdown ends in |Beatmap changed to: |Enabled |Disabled all mods, |The match has started|Match starts in |Queued the match to start in |Aborted the match)/i.test(reply)) return
     const now = performance.now()
     const matches = view.messages.filter(message => {
-      const pending = this.typedCommands.get(message)
+      const pending = this.commandReplies.get(message)
       if (pending?.epoch !== view.room.epoch || now >= pending.deadline) return false
       const command = message.text.toLowerCase().replace(/ +/g, ' ')
-      return confirmsTypedCommand(command, reply)
+      return confirmsCommandReply(command, reply)
     })
     // BanchoBot replies contain no request ID. Only update an unambiguous row.
     if (matches.length !== 1) return
     const [message] = matches
-    this.typedCommands.delete(message)
+    this.commandReplies.delete(message)
     message.delivery = 'observed'
   }
   private observeMapPlan(view: RoomView, reply: string, roomChanged: boolean) {
@@ -544,7 +548,6 @@ export class IrcSession extends EventEmitter {
     // These commands leave the settings snapshot intact. A player accepting an
     // invite is handled by the subsequent room change.
     if (verb === 'timer' || verb === 'aborttimer' || verb === 'invite' || verb === 'addref') return
-    this.relayedMap.delete(view)
     this.clearFresh(view)
     view.room.syncState = 'stale'
   }
@@ -588,29 +591,34 @@ export class IrcSession extends EventEmitter {
     // Preview/execute still enforce intent-specific evidence and authorization.
     if (generation !== this.generation || this.selected !== view.room.id || this.target(input) !== view) throw new Error('房間已切換或關閉，請確認目標後重新操作。')
   }
-  private mpReady(view: RoomView, command = '', roomOnly = false, relay = false) {
-    this.ready(view)
-    const room = view.room
-    if (room.kind !== 'match' || this.selected !== room.id || room.binding !== 'verified') throw new Error('請先選取並核對比賽房間。')
-    if (command.startsWith('!mp start') && this.appliedPoolRevision && this.appliedPoolRevision !== this.manualPool.state.revision) throw new Error('圖池已更新，請重新選圖並核對 Mods。')
-    if (command.startsWith('!mp start') && this.mapPlan?.state.roomId === room.id && this.appliedProfile) {
+  private checkStartProfile(room: Room) {
+    if (this.appliedPoolRevision && this.appliedPoolRevision !== this.manualPool.state.revision) throw new Error('圖池已更新，請重新選圖並核對 Mods。')
+    if (this.mapPlan?.state.roomId === room.id && this.appliedProfile) {
       const p = this.appliedProfile, desired = [...p.roomMods, ...(p.freemod ? ['Freemod'] : [])].map(normalize).sort().join(',')
       if (this.mapPlan.state.state !== 'observed' || room.beatmap?.id !== Number(p.beatmapId) || room.mods === null || room.mods.map(normalize).sort().join(',') !== desired) throw new Error('選圖計畫尚未完成或地圖／Mods 已變更，請重新套用與核對。')
     }
+  }
+  private mpReady(view: RoomView, command = '', roomOnly = false) {
+    this.ready(view)
+    const room = view.room
+    if (room.kind !== 'match' || this.selected !== room.id || room.binding !== 'verified') throw new Error('請先選取並核對比賽房間。')
+    if (command.startsWith('!mp start')) this.checkStartProfile(room)
     const timingOnly = /^!mp (?:timer |aborttimer$)/.test(command)
     const replacingMap = command.startsWith('!mp map ')
     const replacingMods = command.startsWith('!mp mods ')
     const replacingSettings = replacingMap || replacingMods || timingOnly || roomOnly
     const evidence = this.settingsEvidence.get(view)
-    const relayedMap = this.relayedMap.get(view)
-    const confirmedMap = relay && replacingMods && room.slotsVerified && relayedMap?.confirmed && relayedMap.evidence === evidence
-    if ((room.syncState !== 'complete' && !(replacingSettings && room.syncState === 'partial') && !confirmedMap) || !room.observedAt || Date.now() - Date.parse(room.observedAt) >= 10000) throw new Error('請先重新讀取完整房間設定。')
-    const required = evidence ? [evidence.name, evidence.mode, evidence.players, evidence.slots, ...(replacingMap || timingOnly || roomOnly || confirmedMap ? [] : [evidence.beatmap]), ...(replacingSettings ? [] : [evidence.mods])] : []
+    if ((room.syncState !== 'complete' && !(replacingSettings && room.syncState === 'partial')) || !room.observedAt || Date.now() - Date.parse(room.observedAt) >= 10000) throw new Error('請先重新讀取完整房間設定。')
+    const required = evidence ? [evidence.name, evidence.mode, evidence.players, evidence.slots, ...(replacingMap || timingOnly || roomOnly ? [] : [evidence.beatmap]), ...(replacingSettings ? [] : [evidence.mods])] : []
     if (!evidence || !required.every(field =>
       field.knowledge === 'known' && field.connectionGeneration === this.generation && field.roomEpoch === room.epoch &&
       Number.isFinite(Date.parse(field.observedAt)) && Date.now() >= Date.parse(field.observedAt) && Date.now() - Date.parse(field.observedAt) < 10000
     )) throw new Error('房間觀測已失效，請重新讀取設定。')
     if (room.referee !== 'listed') throw new Error('請先重新讀取裁判名單，確認你的裁判權限。')
+  }
+  private websiteRoomReady(view: RoomView) {
+    this.ready(view)
+    if (this.selected !== view.room.id || !hasWebsiteRefereeAccess(view.room)) throw new Error('請先選取並核對比賽房間。')
   }
   private mpFingerprint(room: Room) {
     const { timer: _timer, startCountdown, ...rest } = room
@@ -623,7 +631,9 @@ export class IrcSession extends EventEmitter {
     this.lobbyPreview = null
     const view = this.target(input), intent = lobbyIntent((input as { intent?: unknown }).intent)
     if (source === 'oclr' && (intent.kind !== 'invite' || !intent.target.startsWith('#'))) throw new Error('無效的玩家邀請。')
-    this.mpReady(view, '', true); this.profileIdle(view)
+    if (source === 'oclr') this.websiteRoomReady(view)
+    else this.mpReady(view, '', true)
+    this.profileIdle(view)
     if (this.mapPlan?.active || this.roomPlan?.active) throw new Error('請先停止目前的選圖計畫。')
     if (intent.kind === 'host' && !view.room.slots.some(slot => slot.osuId === Number(intent.osuId))) throw new Error('玩家不在目前已核對的槽位內。')
     let playerName: string | undefined
@@ -653,7 +663,9 @@ export class IrcSession extends EventEmitter {
     const preview = this.lobbyPreview; this.lobbyPreview = null
     const view = this.target(input), value = input as Record<string, unknown>
     if (!preview || preview.source !== source || preview.view !== view || preview.token !== value.token || value.reviewed !== true || performance.now() >= preview.deadline || preview.fingerprint !== this.mpFingerprint(view.room) || this.mapPlan?.active || this.roomPlan?.active) throw new Error('房間設定確認已失效。')
-    this.mpReady(view, '', true); this.profileIdle(view)
+    if (source === 'oclr') this.websiteRoomReady(view)
+    else this.mpReady(view, '', true)
+    this.profileIdle(view)
     if (preview.intent.kind === 'close' && value.closeRoom !== view.room.channel) throw new Error('請輸入完整頻道名稱以確認關房。')
     if (preview.intent.kind === 'password' && preview.intent.mode === 'set' && value.password === undefined) throw new Error('請輸入房間密碼。')
     const command = source === 'oclr' ? preview.command : lobbyCommand(preview.intent, value.password), masked = source === 'oclr' ? preview.command : lobbyCommand(preview.intent)
@@ -661,8 +673,11 @@ export class IrcSession extends EventEmitter {
     const id = this.operations.begin(source, preview.intent.kind, view.room.id, view.room.epoch, this.generation, masked)
     this.lastQueryAt = Date.now()
     this.invalidateAfterMpCommand(view, masked)
-    this.note(view, masked, 'self', this.username, 'unconfirmed')
-    try { this.send(`PRIVMSG ${view.room.channel} :${command}`) } catch (error) { this.operations.finish(id, 'unknown'); throw error }
+    const message = this.note(view, masked, 'self', this.username, 'unconfirmed')
+    try {
+      this.send(`PRIVMSG ${view.room.channel} :${command}`)
+      this.trackCommandReply(view, message)
+    } catch (error) { this.operations.finish(id, 'unknown'); throw error }
     finally { this.publish() }
   }
   previewRoomPlan(input: unknown): RoomPlanPreview {
@@ -700,7 +715,9 @@ export class IrcSession extends EventEmitter {
         queries[index] = this.settingsEvidence.get(view)?.name.queryId
         this.lastQueryAt = Date.now(); this.clearFresh(view); view.room.syncState = 'stale'
         const command = definition.steps[index].command
-        this.note(view, command, 'self', this.username, 'unconfirmed'); this.send(`PRIVMSG ${view.room.channel} :${command}`)
+        const message = this.note(view, command, 'self', this.username, 'unconfirmed')
+        this.send(`PRIVMSG ${view.room.channel} :${command}`)
+        this.trackCommandReply(view, message)
         this.enqueue(view, 'settings')
       },
       observe: index => {
@@ -812,35 +829,42 @@ export class IrcSession extends EventEmitter {
     const operationId = this.operations.begin('manual', preview.command.split(' ')[1], view.room.id, view.room.epoch, this.generation, preview.command)
     this.lastQueryAt = Date.now()
     this.invalidateAfterMpCommand(view, preview.command)
-    this.note(view, preview.command, 'self', this.username, 'unconfirmed')
+    const message = this.note(view, preview.command, 'self', this.username, 'unconfirmed')
     this.note(view, '房內操作已嘗試送出，結果未確認；請核對 BanchoBot 回覆，再讀取設定。不會自動重送。')
-    try { this.send(`PRIVMSG ${view.room.channel} :${preview.command}`) }
+    try {
+      this.send(`PRIVMSG ${view.room.channel} :${preview.command}`)
+      this.trackCommandReply(view, message)
+    }
     catch (error) { this.operations.finish(operationId, 'unknown'); throw error }
     finally { this.publish() }
   }
   relayBlocked(input: RoomTarget, text: string) { return !/^!mp (?:abort|aborttimer)$/.test(text) && this.operations.hasPending(this.target(input).room.id) }
   relayReady(input: RoomTarget, text?: string) {
-    // A still-fresh snapshot is not ready if queued reads are about to replace
-    // it. Fence both the queue and its scheduled pump before creating a preview.
+    // Let an explicitly requested read finish before using the same IRC queue.
     if (this.work.length || this.workTimer) return false
-    try { const command = text === undefined ? '' : relayCommand(text); this.mpReady(this.target(input), command, /^!mp (?:addref|invite|set) /.test(command), true); return true } catch { return false }
+    try { this.relayMpReady(this.target(input), text === undefined ? '' : relayCommand(text)); return true } catch { return false }
+  }
+  private relayMpReady(view: RoomView, command: string) {
+    this.websiteRoomReady(view)
+    if (/^!mp (?:map|mods|set|start|close)\b/.test(command)) this.profileIdle(view)
+    if (command.startsWith('!mp start')) {
+      this.checkStartProfile(view.room)
+      if (view.room.slotsVerified && !view.room.slots.length) throw new Error('房內沒有玩家，不能開始比賽。')
+    }
   }
   relaySend(input: RoomTarget & { text: string }, onDispatch?: () => void) {
     const view = this.target(input)
     const text = relayCommand(input.text)
-    this.mpReady(view, text, /^!mp (?:addref|invite|set) /.test(text), true)
-    if (/^!mp (?:map|mods|set|start|close)\b/.test(text) && view.room.startCountdown && ['active', 'unknown'].includes(view.room.startCountdown.status)) throw new Error('開賽倒數待取消或核對。')
-    if (/^!mp (?:map|mods|set|start|close)\b/.test(text) && (view.room.phase === 'playing' || view.room.slots.some(slot => /^playing$/i.test(slot.status)))) throw new Error('比賽進行中，請先核對或中止比賽。')
+    this.relayMpReady(view, text)
     if (/^!mp (?:abort|aborttimer)$/.test(text)) { this.mapPlan?.cancel(); this.roomPlan?.cancel() }
     const operationId = this.operations.begin('oclr', text.split(' ')[1], view.room.id, view.room.epoch, this.generation, text)
     this.lastQueryAt = Date.now()
     this.invalidateAfterMpCommand(view, text)
-    this.note(view, text, 'self', this.username, 'unconfirmed')
+    const message = this.note(view, text, 'self', this.username, 'unconfirmed')
     onDispatch?.()
     try {
       this.send(`PRIVMSG ${view.room.channel} :${text}`)
-      const evidence = this.settingsEvidence.get(view)
-      if (evidence && text.startsWith('!mp map ')) this.relayedMap.set(view, { command: text, evidence, confirmed: false })
+      this.trackCommandReply(view, message)
     }
     catch (error) { this.operations.finish(operationId, 'unknown'); throw error }
     finally { this.publish() }
@@ -848,16 +872,16 @@ export class IrcSession extends EventEmitter {
   relayNoticeReady(input: RoomTarget) {
     try {
       const view = this.target(input)
-      if (view.room.kind !== 'match' || view.room.binding !== 'verified' || view.room.referee !== 'listed' || this.work.length || this.workTimer) return false
-      this.ready(view)
+      if (this.work.length || this.workTimer) return false
+      this.websiteRoomReady(view)
       return true
     } catch { return false }
   }
   relayNotice(input: RoomTarget & { text: string }, onDispatch?: () => void) {
     const view = this.target(input)
-    if (!(isBpNotice(input.text) || isScoreNotice(input.text)) || view.room.kind !== 'match' || view.room.binding !== 'verified' || view.room.referee !== 'listed') throw new Error('無效的 BP 通知或房間權限。')
+    if (!(isBpNotice(input.text) || isScoreNotice(input.text))) throw new Error('無效的 BP 通知或房間權限。')
     const text = chatText(input.text, view.room.channel)
-    this.ready(view)
+    this.websiteRoomReady(view)
     this.lastQueryAt = Date.now()
     onDispatch?.()
     this.send(`PRIVMSG ${view.room.channel} :${text}`)
@@ -885,9 +909,7 @@ export class IrcSession extends EventEmitter {
     this.send(`PRIVMSG ${view.room.channel} :${text}`); this.lastQueryAt = Date.now()
     const command = isChatCommand(text)
     const message = this.note(view, text, 'self', this.username, command ? 'unconfirmed' : 'sent', !command)
-    if (view.room.kind === 'match' && /^!mp +(?:set|addref|invite|timer|map|mods|start|abort)(?: +|$)/i.test(text)) {
-      this.typedCommands.set(message, { epoch: view.room.epoch, deadline: performance.now() + CHAT_COMMAND_REPLY_MS })
-    }
+    if (command) this.trackCommandReply(view, message)
     view.error = null; this.publish()
   }
   async chatBatch(input: unknown): Promise<{ok: boolean; error?: string; remainingText?: string}> {
@@ -994,7 +1016,7 @@ export class IrcSession extends EventEmitter {
     const queryReply = observing && view.collector?.isReply(body) ? 'settings' : refsHeading || knownRef ? 'listrefs' : undefined
     this.note(view, body, bot ? 'bot' : self ? 'self' : 'chat', sender, undefined, !bot && !self && !isChatCommand(body), queryReply)
     if (bot && room.joined && room.kind === 'match') {
-      this.observeTypedCommand(view, body)
+      this.observeCommandReply(view, body)
       this.operations.observe(room.id, room.epoch, this.generation, body)
       if (/^All players are ready[!.]?$/.test(body)) this.emit('room-notification', 'ready', room.channel)
       if (body === 'Good luck, have fun!') this.emit('room-notification', 'started', room.channel)
@@ -1020,15 +1042,7 @@ export class IrcSession extends EventEmitter {
     }
     const change = bot && room.kind === 'match' && room.joined ? slotChange(body) : null
     const roomChanged = bot && /^(?:Beatmap changed|Changed (?:beatmap|match|team|win)|.+ (?:joined in slot|left the game|changed to))/.test(body)
-    if (bot && room.joined && room.kind === 'match') {
-      this.observeMapPlan(view, body, roomChanged || Boolean(change))
-      const relayedMap = this.relayedMap.get(view)
-      if (relayedMap) {
-        const result = relayReply(relayedMap.command, body)
-        if (result === 'confirmed') relayedMap.confirmed = true
-        else if (roomChanged || change || result === 'failed') this.relayedMap.delete(view)
-      }
-    }
+    if (bot && room.joined && room.kind === 'match') this.observeMapPlan(view, body, roomChanged || Boolean(change))
     if (room.startCountdown?.status === 'active' && (change || view.pending !== 'settings' && (roomChanged || bot && /^Active mods:/.test(body)))) {
       room.startCountdown = { ...room.startCountdown, status: 'unknown', deadline: null }; this.mpPreview = null
     }

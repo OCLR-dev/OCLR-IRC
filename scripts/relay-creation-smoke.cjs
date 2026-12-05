@@ -105,8 +105,7 @@ async function main() {
   assert.equal((await js('window.oclr.website.stopRelay()')).ok, true)
   peer.write(`:BanchoBot PRIVMSG ${username} :Created the tournament match https://osu.ppy.sh/mp/${roomId} ${name}\n`)
   await until(() => js(`(async () => (await window.oclr.snapshot()).room?.referee === 'listed')()`))
-  assert.equal((await js('(async () => {const {room}=await window.oclr.snapshot(); return window.oclr.query({roomId:room.id,roomEpoch:room.epoch,kind:"settings"})})()')).ok, true)
-  await until(() => js('window.oclr.snapshot().then(s => s.room?.binding === "verified" && !s.pending)'))
+  assert.equal((await js('window.oclr.snapshot()')).room.binding, 'unknown')
   await js('document.querySelector("nav [data-page=room]").click()')
   await until(() => js('Boolean(document.querySelector(".room-inspector") && document.querySelector(".composer"))'))
   assert.equal((await js('window.oclr.website.snapshot()')).relay.status, 'off')
@@ -145,7 +144,8 @@ async function main() {
   assert.equal(inviteOutcomes[0].ok, true, `Synthetic invitation rejected: ${inviteOutcomes[0].error}`)
   await until(() => sent.includes(`PRIVMSG #mp_${roomId} :!mp invite #900000011`))
   assert.equal(sent.filter(line => line.includes('!mp invite')).length, 1)
-  assert.equal((await js('window.oclr.snapshot()')).room.players, 0, 'invitation does not imply arrival')
+  assert.equal((await js('window.oclr.snapshot()')).room.players, null, 'invitation does not imply arrival')
+  assert.equal(sent.some(line => line.endsWith(':!mp settings')), false, 'website binding and invitation do not require settings')
   const activeRoom = (await js('window.oclr.snapshot()')).room
   assert.equal((await js(`window.oclr.chat(${JSON.stringify({roomId, roomEpoch: activeRoom.epoch, text: 'SYNTHETIC_OUTGOING_MATCH_CHAT'})})`)).ok, true)
   assert.equal(await js('document.querySelector(".composer").getBoundingClientRect().bottom <= innerHeight'), true)
@@ -197,7 +197,7 @@ async function main() {
   const db = new DatabaseSync(path.join(profile, 'operation-recovery.sqlite'), {readOnly: true})
   try { assert.equal(db.prepare('SELECT COUNT(*) AS count FROM operations').get().count, 0) } finally { db.close() }
   assert.equal(sent.filter(line => line.startsWith('PRIVMSG BanchoBot :!mp make ')).length, 1)
-  console.log(JSON.stringify({evidence: 'synthetic-relay-creation', passed: ['pre-creation website relay connects while a private chat is selected', 'single make despite duplicate command ID', 'sent receipt at dispatch boundary', 'late creation after relay stop still joins and reads settings/listrefs', 'round pool and both team rosters in room tools', 'pool selection and command copy send no IRC', 'bound room and automatic roster UID before one explicit invitation without name input', 'invitation never means player arrival', '900x640 composer and independent tools', 'one dependency recheck CTA opens fixed assigned-fixture anchor; refresh restores copying without IRC resend', 'logout clears private roster and pool', 'website operation history stays memory only', ...(process.platform !== 'linux' ? ['encrypted player chat kept and website room automation excluded', 'ordinary IRC history positive control'] : ['Linux journal remains memory only'])], limitation: 'Synthetic HTTP/IRC and crypto provider; real OAuth, Bancho and native provider acceptance remain separate.'}))
+  console.log(JSON.stringify({evidence: 'synthetic-relay-creation', passed: ['pre-creation website relay connects while a private chat is selected', 'single make despite duplicate command ID', 'sent receipt at dispatch boundary', 'late creation after relay stop still joins and checks listrefs', 'round pool and both team rosters in room tools', 'pool selection and command copy send no IRC', 'website room binding and explicit roster UID invitation need no settings read', 'invitation never means player arrival', '900x640 composer and independent tools', 'one dependency recheck CTA opens fixed assigned-fixture anchor; refresh restores copying without IRC resend', 'logout clears private roster and pool', 'website operation history stays memory only', ...(process.platform !== 'linux' ? ['encrypted player chat kept and website room automation excluded', 'ordinary IRC history positive control'] : ['Linux journal remains memory only'])], limitation: 'Synthetic HTTP/IRC and crypto provider; real OAuth, Bancho and native provider acceptance remain separate.'}))
   app.exit(0)
 }
 main().catch(async error => {
