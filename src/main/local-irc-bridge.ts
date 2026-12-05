@@ -79,6 +79,7 @@ type Command = {
     dependencyFingerprint: string
     expectedRevision: number
   }
+  startObserved?: true
   baseline?: string[]
 }
 
@@ -86,16 +87,20 @@ function observed(
   messages: z.infer<typeof message>[],
   command: Command,
   username: string,
+  start?: Command['start'],
 ) {
   const nick = (s: string) => s.replace(/ /g, '_').toLowerCase()
   let own = false,
-    map: number | null = null
+    map: number | null = null,
+    scheduled = false,
+    cancelled = false,
+    started = false
   for (const m of messages) {
     const changed =
       m.sender === 'BanchoBot' &&
       /^(?:Beatmap changed to:?|Changed beatmap to|Beatmap:) /i.test(m.text)
     if (changed) {
-      if (own && !m.text.startsWith('Beatmap:') && command.start) return false
+      if (own && !m.text.startsWith('Beatmap:') && start) return false
       map =
         Number(
           /https:\/\/osu\.ppy\.sh\/(?:b|beatmaps)\/([1-9]\d*)(?=[\s\])]|$)/.exec(
@@ -114,20 +119,21 @@ function observed(
       continue
     }
     if (!own || m.sender !== 'BanchoBot') continue
-    if (command.start) {
-      if (
-        /^(?:Aborted the match start timer|Aborted the match|Countdown aborted)[!.]?$/.test(
-          m.text,
-        )
-      )
-        return false
-      if (
-        map === command.start.beatmapId &&
-        /^The match has started[!.]?$/.test(m.text)
-      )
-        return true
+    if (start) {
+      if (/^(?:Aborted the match start timer|Aborted the match)[!.]?$/.test(m.text)) return false
+      if (/^Countdown aborted[!.]?$/.test(m.text)) {
+        if (scheduled) return false
+        cancelled = true
+      } else if (relayReply(command.text, m.text) === 'confirmed') {
+        scheduled = true
+        cancelled = false
+      } else if (/^The match has started[!.]?$/.test(m.text)) {
+        if (cancelled) return false
+        started = true
+      }
+      if (started && map === start.beatmapId) return true
     } else if (
-      /^!mp (?:map |mods |timer |abort$|aborttimer$)/.test(command.text) &&
+      /^!mp (?:map |mods |timer |start |abort$|aborttimer$)/.test(command.text) &&
       relayReply(command.text, m.text) === 'confirmed'
     )
       return true
@@ -230,8 +236,8 @@ export class LocalIrcBridge {
       commands: this.commands
         .slice(-50)
         .map(
-          ({ baseline: _baseline, group: _group, dispatchedAt: _sent, ...c }) =>
-            c,
+          ({ baseline: _baseline, group: _group, dispatchedAt: _sent, start, startObserved, ...c }) =>
+            startObserved ? { ...c, start } : c,
         ),
     }
   }
@@ -623,17 +629,20 @@ export class LocalIrcBridge {
       }
       for (const c of this.commands.slice().reverse()) {
         if (!c.dispatchedAt) continue
-        if (c.status === 'sent' || c.status === 'unknown') {
-          if (
-            Date.now() - c.dispatchedAt <=
-              Math.max(
-                45000,
-                Number(/^!mp start (\d+)$/.exec(c.text)?.[1] ?? 0) * 1000 +
-                  10000,
-              ) &&
-            c.target === '#mp_' + this.room &&
-            observed(this.messages, c, this.username)
-          ) {
+        const awaitingReply = c.status === 'sent' || c.status === 'unknown'
+        if (
+          this.online &&
+          c.target === '#mp_' + this.room &&
+          Date.now() - c.dispatchedAt <=
+            Math.max(45000, Number(/^!mp start (\d+)$/.exec(c.text)?.[1] ?? 0) * 1000 + 10000)
+        ) {
+          // The browser saves the pinned attempt only after the actual start.
+          if (c.start && !c.startObserved && (awaitingReply || c.status === 'confirmed') &&
+              observed(this.messages, c, this.username, c.start)) {
+            c.startObserved = true
+            c.status = 'confirmed'
+            c.recordError = null
+          } else if (awaitingReply && observed(this.messages, c, this.username)) {
             c.status = 'confirmed'
             c.recordError = null
           }
