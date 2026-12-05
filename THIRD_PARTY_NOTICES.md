@@ -61,3 +61,5 @@ The unmodified NSIS installer engine and compression components retain their res
 The NSIS StdUtils plugin, Copyright (C) 2004–2018 LoRd_MuldeR, is LGPL 2.1 or later. Complete NSIS/CPL, LGPL 2.1 and builder MIT license texts and source locations are included in licenses/INSTALLER-LICENSES.txt and copied beside the packaged application and into the DMG.
 
 Linux AppImages are built with [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/tree/1.9.1) (MIT). Each AppImage contains the unmodified [Type 2 runtime, release 20251108](https://github.com/AppImage/type2-runtime/tree/20251108). The upstream source tree contains the runtime, its build instructions and sources for the statically linked libraries. The upstream license and component notices ship as `app/APPIMAGE-RUNTIME-LICENSE.txt` in the AppImage and are recorded in [licenses/APPIMAGE-RUNTIME-LICENSE.txt](licenses/APPIMAGE-RUNTIME-LICENSE.txt).
+
+The local IRC connection uses [ws](https://github.com/websockets/ws) under its MIT license. Saved BP and score notice generation uses the website modules at commit `0ef15d76` under the license above.

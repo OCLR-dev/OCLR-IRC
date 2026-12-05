@@ -125,7 +125,7 @@ async function main() {
   await until(() => js('(async () => (await window.oclr.website.snapshot()).fixtures.length === 2)()'))
   assert.equal((await js(`window.oclr.website.selectFixture(${JSON.stringify(fixtures.data.items[0].fixtureId)})`)).ok, true)
   await until(() => js('(async () => (await window.oclr.website.snapshot()).panelState === "fresh")()'))
-  assert.equal((await js('window.oclr.website.startRelay()')).ok, true)
+  assert.equal((await js('window.oclr.website.startRelay("https")')).ok, true)
   assert.equal((await js('window.oclr.website.snapshot()')).relay.status, 'connected')
   window.close()
   await until(() => headlessLinux ? minimizes === 1 : !window.isVisible() || window.isMinimized())

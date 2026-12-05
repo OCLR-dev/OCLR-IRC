@@ -1730,6 +1730,22 @@
                   "properties": {
                     "type": {
                       "type": "string",
+                      "const": "selection_restored"
+                    },
+                    "selectionId": {
+                      "$ref": "#/$defs/__schema5"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "selectionId"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
                       "const": "settings_saved"
                     },
                     "settings": {

@@ -1,3 +1,5 @@
+import { LocalIrcBridge } from './local-irc-bridge.ts'
+import { oclrOrigin } from './oclr-origin.ts'
 import { WebsiteRoomJoin } from './website-room-join.ts'
 import { AccountAvatar, AvatarCache } from './avatar-cache.ts'
 import { WebsiteLaunch } from './website-launch.ts'
@@ -211,7 +213,11 @@ app.whenReady().then(() => {
     trusted(event)
     try { await fn(); return { ok: true } } catch (error) { return { ok: false, error: publicOclrError(error) } }
   }
-  ipcMain.handle('oclr:relay-start', event => websiteAction(event, () => relay.start()))
+  ipcMain.handle('oclr:relay-start', (event, mode: unknown) => websiteAction(event, () => {
+    if(mode !== 'local' && mode !== 'https') throw Error('Invalid relay mode')
+    return relay.start(mode === 'local' ? new LocalIrcBridge(oclr, oclrOrigin(process.env.OCLR_SERVER_ORIGIN), network.fetch) : undefined)
+  }))
+  ipcMain.handle('oclr:relay-copy-key', event => websiteAction(event, () => relay.copyLocalKey(key => clipboard.writeText(key))))
   ipcMain.handle('oclr:relay-stop', event => websiteAction(event, () => relay.stop()))
   ipcMain.handle('oclr:snapshot', event => { trusted(event); relay.refreshPairing(); return oclr.state })
   ipcMain.handle('oclr:login', event => websiteAction(event, () => oclr.login()))

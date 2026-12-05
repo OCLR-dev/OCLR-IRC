@@ -6,6 +6,8 @@
 
 OCLR IRC 是 osu! Chinese League Rookie（OCLR）裁判使用的桌面 IRC 客戶端。你可以在多個比賽房間聊天、查看哪些玩家已準備好、換圖及設定 Mods，也可以連接 OCLR 網站，處理指派給你的場次。
 
+裁判面板預設透過本機 WebSocket 連線。在桌面程式選擇場次、連接網站 IRC、複製本機配對碼，再到同機網頁貼上。跨裝置可在兩端選擇 OCLR 伺服器 HTTPS。
+
 ## 快速開始
 
 1. [下載最新正式版](https://github.com/OCLR-dev/OCLR-IRC/releases/latest)，選擇 Windows x64、macOS（Apple Silicon）或 Linux x64（RPM、AppImage、tar.gz）版本。

@@ -7,6 +7,7 @@ import type { Message, Snapshot } from '../shared/types.ts'
 import type { OclrSession } from './oclr.ts'
 import type { IrcSession } from './irc.ts'
 import { normalize } from './protocol.ts'
+import type { LocalIrcBridge } from './local-irc-bridge.ts'
 import { OclrError } from './oclr-http.ts'
 
 const replySchema = envelope(z.object({
@@ -92,12 +93,20 @@ export class OclrRelay {
   private canCreateFromWebsite(state: Snapshot) {
     return !this.hasMatchRoom(state) && state.creation.status === 'unreviewed' && state.creation.roomId === null
   }
-  async start() {
+  private local?: LocalIrcBridge
+  copyLocalKey(copy: (s:string)=>void) {
+    if (!this.local || !this.binding) throw new OclrError('RELAY_LOCAL_NOT_READY')
+    this.local.copyKey(copy)
+  }
+  private request(fixture: string, body: unknown) {
+    return this.local ? this.local.request(fixture, body) : this.oclr.relayRequest(fixture, body)
+  }
+  async start(local?: LocalIrcBridge) {
     if (this.starting) throw new OclrError('RELAY_ALREADY_ACTIVE')
     this.starting = true
-    try { await this.startPrepared() } finally { this.starting = false }
+    try { await this.startPrepared(local) } finally { this.starting = false }
   }
-  private async startPrepared() {
+  private async startPrepared(local?: LocalIrcBridge) {
     if (!this.pairingReady()) throw new OclrError('RELAY_ACCOUNT_REQUIRED')
     if (this.binding || this.running) throw new OclrError('RELAY_ALREADY_ACTIVE')
     const initial = this.oclr.state, initialIrc = this.irc.state
@@ -119,9 +128,10 @@ export class OclrRelay {
     const subjectId = state.subject.osuId, fixtureId = state.selectedFixtureId
     const roomId = preparing ? 0 : irc.room!.id, roomEpoch = preparing ? 0 : irc.room!.epoch, username = normalize(irc.username)
     const generation = ++this.generation
+    this.local = local
     this.running = true; this.oclr.updateRelay({status: 'connecting', roomId: roomId || null, error: null})
     try {
-      const response = await this.oclr.relayRequest(state.selectedFixtureId, {action: 'bind', roomId, ircUsername: irc.username})
+      const response = await this.request(state.selectedFixtureId, {action: 'bind', roomId, ircUsername: irc.username})
       const reply = replySchema.parse(response.value).data
       if (generation !== this.generation) return
       const current = this.irc.state, website = this.oclr.state
@@ -137,7 +147,7 @@ export class OclrRelay {
       this.consumed.clear(); this.receipts = []; this.pending = null
       this.oclr.updateRelay({status: 'connected', roomId: roomId || null, error: null})
       this.timer = setTimeout(() => void this.tick(), 100)
-    } catch { if (generation === this.generation) this.oclr.updateRelay({status: 'error', roomId: roomId || null, error: '無法建立網站投影，請重新授權或確認場次權限。'}) }
+    } catch { local?.stop(); if (generation === this.generation) this.oclr.updateRelay({status: 'error', roomId: roomId || null, error: '無法建立網站投影，請重新授權或確認場次權限。'}) }
     finally { this.running = false }
   }
   private async tick() {
@@ -176,7 +186,7 @@ export class OclrRelay {
         },
         receipts,
       }
-      const sendSync = () => this.oclr.relayRequest(binding.fixtureId, request)
+      const sendSync = () => this.request(binding.fixtureId, request)
       let response
       try {
         response = await sendSync()
@@ -191,11 +201,13 @@ export class OclrRelay {
       if (!this.pairingReady() || generation !== this.generation) return
       if (reply.connectionId !== binding.connectionId || reply.sequence !== binding.sequence) throw new Error('Unexpected relay generation')
       if (!this.sameRoom(this.irc.state)) {
+        if (this.local?.awaitingRoomClosure) return
         // A final bot reply can arrive while this HTTP request is in flight.
         if (same && (this.pending || this.receipts.length)) return
         await this.stop()
         return
       }
+      if (this.pending && this.local?.confirmed(this.pending.id)) this.pending = null
       const command = reply.command
       if (command && !this.consumed.has(command.id)) {
         // Consume before validation and socket write. Never retry after ambiguity.
@@ -207,6 +219,7 @@ export class OclrRelay {
             const current = this.irc.state
             const name = /^!mp make (.{1,200})$/u.exec(command.text)?.[1]
             if (!name || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(name) || command.target !== 'BanchoBot' || this.creation || !this.pairingReady() || this.oclr.state.panelState !== 'fresh' || !this.canCreateFromWebsite(current)) throw new Error('Invalid creation')
+            if(this.local && !this.local.canDispatch(command.id)) throw Error('Local connection changed')
             this.irc.createWebsiteRoom({name, requestId: current.creation.requestId, reviewed: true}, () => {
               dispatched = true
               this.creation = {id: command.id, requestId: current.creation.requestId, generation: this.irc.sessionGeneration, roomId: null}
@@ -224,6 +237,7 @@ export class OclrRelay {
             await this.waitForRoom(target, generation)
             if (generation !== this.generation || !this.pairingReady() || !this.sameRoom(this.irc.state)) throw new Error('Binding changed')
             reason = 'local_rejected'
+            if(this.local && !this.local.canDispatch(command.id)) throw Error('Local connection changed')
             this.irc.relayNotice({roomId: binding.roomId, roomEpoch: binding.roomEpoch, text: command.text}, () => { dispatched = true })
             // This is local transport evidence, never a Bancho room-effect confirmation.
             this.receipts.push({commandId: command.id, status: 'notified'})
@@ -241,7 +255,9 @@ export class OclrRelay {
             if (generation !== this.generation || !this.pairingReady() || !this.sameRoom(this.irc.state)) throw new Error('Binding changed')
             if (this.irc.relayBlocked(target, text)) { reason = 'pending_operation'; throw new Error('Pending operation') }
             reason = 'local_rejected'
+            if(this.local && !this.local.canDispatch(command.id)) throw Error('Local connection changed')
             this.irc.relaySend({roomId: binding.roomId, roomEpoch: binding.roomEpoch, text}, () => {
+              this.local?.markWritten(command.id)
               this.pending = {id: command.id, text, after: this.irc.state.messages.at(-1)?.id ?? 0, deadline: performance.now() + 15000}
             })
             this.receipts.push({commandId: command.id, status: 'sent'})
@@ -250,7 +266,7 @@ export class OclrRelay {
       }
       if (!same) { await this.stop(); return }
     } catch {
-      if (generation === this.generation) { this.binding = null; this.pending = null; this.receipts = []; this.oclr.updateRelay({status: 'error', roomId: binding.roomId, error: '投影同步中斷，結果不明的指令不會重送。請重新連接。'}) }
+      if (generation === this.generation) { this.local?.stop(); this.binding = null; this.pending = null; this.receipts = []; this.oclr.updateRelay({status: 'error', roomId: binding.roomId, error: '投影同步中斷，結果不明的指令不會重送。請重新連接。'}) }
     } finally {
       this.running = false
       if (generation === this.generation && this.binding) this.timer = setTimeout(() => void this.tick(), 1000)
@@ -275,11 +291,13 @@ export class OclrRelay {
     throw new Error('Local room checks failed')
   }
   async stop() {
-    const binding = this.binding
+    const binding = this.binding, local = this.local
+    this.local = undefined
+    local?.stop()
     this.creation = null
     this.generation++; this.binding = null; this.pending = null; this.receipts = []; this.consumed.clear()
     if (this.timer) clearTimeout(this.timer); this.timer = null
     this.oclr.updateRelay({status: 'off', roomId: null, error: null})
-    if (binding) try { await this.oclr.relayRequest(binding.fixtureId, {action: 'disconnect', connectionId: binding.connectionId}) } catch { /* Local stop always wins; server heartbeat expires. */ }
+    if (binding && !local) try { await this.oclr.relayRequest(binding.fixtureId, {action: 'disconnect', connectionId: binding.connectionId}) } catch { /* Local stop always wins; server heartbeat expires. */ }
   }
 }

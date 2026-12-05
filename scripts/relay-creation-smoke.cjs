@@ -97,7 +97,7 @@ async function main() {
   await until(() => js('(async () => (await window.oclr.website.snapshot()).panelState === "fresh")()'))
   assert.equal((await js('window.oclr.website.snapshot()')).pairing.status, 'nickname_matched')
   assert.equal((await js('window.oclr.openConversation({kind:"private",name:"SyntheticFriend"})')).ok, true)
-  assert.equal((await js('window.oclr.website.startRelay()')).ok, true)
+  assert.equal((await js('window.oclr.website.startRelay("https")')).ok, true)
   await until(() => syncs.some(body => body.receipts.some(r => r.commandId === commandId && r.status === 'sent')))
   await until(() => syncs.length >= 3)
   assert.equal(sent.filter(line => line.startsWith('PRIVMSG BanchoBot :!mp make ')).length, 1)
@@ -126,7 +126,7 @@ async function main() {
   assert.equal(await js('document.querySelectorAll(".fixture-player").length'), 2)
   assert.equal(await js('document.querySelector(".fixture-player button").disabled'), true, 'unbound room cannot invite')
   invitePhase = true
-  assert.equal((await js('window.oclr.website.startRelay()')).ok, true)
+  assert.equal((await js('window.oclr.website.startRelay("https")')).ok, true)
   await until(() => js('!document.querySelector(".fixture-player button").disabled'))
   await js('document.querySelector(".fixture-player button").click()')
   await until(() => js('Boolean(document.querySelector(".fixture-invite-confirm"))'))

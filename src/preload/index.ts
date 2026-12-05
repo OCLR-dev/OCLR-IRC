@@ -74,7 +74,8 @@ const api: DesktopAPI = {
   runInBackground: () => ipcRenderer.invoke('app:background'),
   quit: () => ipcRenderer.invoke('app:quit'),
   website: {
-    startRelay: () => ipcRenderer.invoke('oclr:relay-start'),
+    startRelay: (mode = 'local') => ipcRenderer.invoke('oclr:relay-start', mode),
+    copyLocalRelayKey: () => ipcRenderer.invoke('oclr:relay-copy-key'),
     stopRelay: () => ipcRenderer.invoke('oclr:relay-stop'),
     snapshot: () => ipcRenderer.invoke('oclr:snapshot'),
     login: () => ipcRenderer.invoke('oclr:login'),
