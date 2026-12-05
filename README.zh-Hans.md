@@ -14,6 +14,8 @@ OCLR IRC 是 osu! Chinese League Rookie（OCLR）裁判使用的桌面 IRC 客�
 2. 在“裁判工作台”使用 osu! 用户名和 **IRC 专用密码**登录。密码可从 [osu! 账号设置](https://osu.ppy.sh/home/account/edit)获取。
 3. 点击“打开 IRC 聊天”创建或加入比赛房间。如需与 OCLR 网站同步，请另行在浏览器中授权，选择分配给你的场次，待账号名称匹配后点击“连接网站 IRC”。
 
+在聊天室输入支持核对的 `!mp` 指令后，收到匹配的 BanchoBot 回复时，原指令会显示“执行结果已核对”。[支持的指令](docs/m1/manual-mp-controls.md#聊天與操作狀態2026-10-30)
+
 ## 文档
 
 - [裁判使用指南](docs/user-guide.zh-Hans.md)介绍各平台的安装步骤、房间操作、网站联动和聊天记录。

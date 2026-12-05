@@ -97,6 +97,189 @@ test('typed MP commands and multiline content are sent once to the fixed room wi
   } finally {await f.close()}
 })
 
+test('typed !mp set checks every requested setting and only accepts BanchoBot in the same room', async () => {
+  const f = await fixture()
+  try {
+    const command = '!mp set 2 3 16'
+    const reply = 'Changed match settings to 16 slots, TeamVs, ScoreV2'
+    assert.equal((await f.session.chatBatch({ ...f.target(), text: command })).ok, true)
+    const row = () => f.session.state.messages.find(message => message.kind === 'self' && message.text === command)!
+    const id = row().id
+    f.peer().write([
+      `:Player PRIVMSG #mp_9 :${reply}`,
+      `:BanchoBot PRIVMSG #mp_10 :${reply}`,
+      ':BanchoBot PRIVMSG #mp_9 :Changed match settings to TeamVs, ScoreV2',
+      ':BanchoBot PRIVMSG #mp_9 :Changed match settings to 8 slots, TeamVs, ScoreV2',
+      ':BanchoBot PRIVMSG #mp_9 :Changed match settings to 16 slots, HeadToHead, ScoreV2',
+      ':BanchoBot PRIVMSG #mp_9 :Changed match settings to 16 slots, TeamVs, Score',
+      ':Player PRIVMSG #mp_9 :negative replies processed'
+    ].join('\n') + '\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'negative replies processed'))
+    assert.equal(row().delivery, 'unconfirmed')
+
+    f.peer().write(`:BanchoBot PRIVMSG #mp_9 :${reply}\n`)
+    await until(() => f.session.state.messages.some(message => message.kind === 'bot' && message.text === reply))
+    assert.equal(row().id, id)
+    assert.equal(row().delivery, 'observed')
+    assert.equal(f.sent.filter(message => message.line === `PRIVMSG #mp_9 :${command}`).length, 1)
+  } finally { await f.close() }
+})
+
+test('typed !mp addref and !mp invite check the named recipient without inferring player arrival', async () => {
+  const f = await fixture()
+  try {
+    const addref = '!mp addref Synthetic_Ref'
+    const invite = '!mp invite SyntheticPlayer'
+    const inviteUid = '!mp invite #123456'
+    assert.equal((await f.session.chatBatch({ ...f.target(), text: [addref, invite, inviteUid].join('\n') })).ok, true)
+    const delivery = (command: string) => f.session.state.messages.find(message => message.kind === 'self' && message.text === command)?.delivery
+    f.peer().write([
+      ':BanchoBot PRIVMSG #mp_9 :Added Different Ref to the match referees',
+      ':BanchoBot PRIVMSG #mp_9 :Invited DifferentPlayer to the room'
+    ].join('\n') + '\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'Invited DifferentPlayer to the room'))
+    assert.deepEqual([delivery(addref), delivery(invite), delivery(inviteUid)], ['unconfirmed', 'unconfirmed', 'unconfirmed'])
+
+    f.peer().write([
+      ':BanchoBot PRIVMSG #mp_9 :Invited SyntheticPlayer to the room',
+      ':BanchoBot PRIVMSG #mp_9 :Added Synthetic Ref to the match referees'
+    ].join('\n') + '\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'Added Synthetic Ref to the match referees'))
+    assert.deepEqual([delivery(addref), delivery(invite), delivery(inviteUid)], ['observed', 'observed', 'unconfirmed'])
+    assert.equal(f.session.state.room?.slots.length, 0)
+  } finally { await f.close() }
+})
+
+test('typed !mp timer verifies the requested duration even when BanchoBot cancels the old timer first', async () => {
+  const f = await fixture()
+  try {
+    const examples = [[60, '1 minute'], [90, '1 minute and 30 seconds'], [120, '2 minutes']] as const
+    for (const [seconds, duration] of examples) {
+      const command = `!mp timer ${seconds}`
+      const reply = `Countdown ends in ${duration}`
+      assert.equal((await f.session.chatBatch({ ...f.target(), text: command })).ok, true)
+      const delivery = () => f.session.state.messages.find(message => message.kind === 'self' && message.text === command)?.delivery
+      const before = f.session.state.messages.length
+      f.peer().write([
+        ':BanchoBot PRIVMSG #mp_9 :Countdown aborted',
+        ':BanchoBot PRIVMSG #mp_9 :Countdown ends in 30 seconds',
+        `:BanchoBot PRIVMSG #mp_9 :Match starts in ${duration}`
+      ].join('\n') + '\n')
+      await until(() => f.session.state.messages.slice(before).some(message => message.text === `Match starts in ${duration}`))
+      assert.equal(delivery(), 'unconfirmed')
+
+      f.peer().write(`:BanchoBot PRIVMSG #mp_9 :${reply}\n`)
+      await until(() => f.session.state.messages.some(message => message.text === reply))
+      assert.equal(delivery(), 'observed')
+      assert.equal(f.sent.filter(message => message.line === `PRIVMSG #mp_9 :${command}`).length, 1)
+    }
+  } finally { await f.close() }
+})
+
+test('typed !mp map and !mp mods verify the beatmap ID, full Mods and FreeMod status', async () => {
+  const f = await fixture()
+  try {
+    const map = '!mp map 2442178 0'
+    const commands = [map, '!mp mods NF HD', '!mp mods NF DT', '!mp mods NF HR']
+    assert.equal((await f.session.chatBatch({ ...f.target(), text: commands.join('\n') })).ok, true)
+    const delivery = (command: string) => f.session.state.messages.find(message => message.kind === 'self' && message.text === command)?.delivery
+    f.peer().write([
+      ':BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/1 Synthetic title https://osu.ppy.sh/b/2442178',
+      ':BanchoBot PRIVMSG #mp_9 :Enabled Hidden, disabled FreeMod',
+      ':BanchoBot PRIVMSG #mp_9 :Enabled NoFail, DoubleTime, enabled FreeMod',
+      ':BanchoBot PRIVMSG #mp_9 :Enabled HardRock, disabled FreeMod'
+    ].join('\n') + '\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'Enabled HardRock, disabled FreeMod'))
+    assert.deepEqual(commands.map(delivery), ['unconfirmed', 'unconfirmed', 'unconfirmed', 'unconfirmed'])
+
+    f.peer().write([
+      ':BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/2442178 Synthetic title',
+      ':BanchoBot PRIVMSG #mp_9 :Enabled NoFail, HardRock, disabled FreeMod',
+      ':BanchoBot PRIVMSG #mp_9 :Enabled NoFail, DoubleTime, disabled FreeMod',
+      ':BanchoBot PRIVMSG #mp_9 :Enabled NoFail, Hidden, disabled FreeMod'
+    ].join('\n') + '\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'Enabled NoFail, Hidden, disabled FreeMod'))
+    assert.deepEqual(commands.map(delivery), ['observed', 'observed', 'observed', 'observed'])
+  } finally { await f.close() }
+})
+
+test('typed !mp start and !mp abort distinguish the start countdown from match lifecycle events', async () => {
+  const f = await fixture()
+  try {
+    const delayed = '!mp start 10'
+    const immediate = '!mp start'
+    assert.equal((await f.session.chatBatch({ ...f.target(), text: [delayed, immediate].join('\n') })).ok, true)
+    const delivery = (command: string) => f.session.state.messages.find(message => message.kind === 'self' && message.text === command)?.delivery
+    f.peer().write([
+      ':BanchoBot PRIVMSG #mp_9 :Countdown aborted',
+      ':BanchoBot PRIVMSG #mp_9 :Match starts in 5 seconds',
+      ':BanchoBot PRIVMSG #mp_9 :Countdown ends in 10 seconds'
+    ].join('\n') + '\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'Countdown ends in 10 seconds'))
+    assert.deepEqual([delivery(delayed), delivery(immediate)], ['unconfirmed', 'unconfirmed'])
+
+    f.peer().write(':BanchoBot PRIVMSG #mp_9 :Match starts in 10 seconds\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'Match starts in 10 seconds'))
+    assert.deepEqual([delivery(delayed), delivery(immediate)], ['observed', 'unconfirmed'])
+    assert.notEqual(f.session.state.room?.phase, 'playing')
+
+    f.peer().write(':BanchoBot PRIVMSG #mp_9 :The match has started!\n')
+    await until(() => f.session.state.room?.phase === 'playing')
+    assert.equal(delivery(immediate), 'observed')
+
+    const abort = '!mp abort'
+    assert.equal((await f.session.chatBatch({ ...f.target(), text: abort })).ok, true)
+    f.peer().write(':BanchoBot PRIVMSG #mp_9 :Aborted the match start timer\n')
+    await until(() => f.session.state.messages.some(message => message.text === 'Aborted the match start timer'))
+    assert.equal(delivery(abort), 'unconfirmed')
+    assert.equal(f.session.state.room?.phase, 'playing')
+
+    f.peer().write(':BanchoBot PRIVMSG #mp_9 :Aborted the match\n')
+    await until(() => f.session.state.room?.phase === 'idle')
+    assert.equal(delivery(abort), 'observed')
+  } finally { await f.close() }
+})
+
+test('ambiguous and late BanchoBot replies leave typed commands unconfirmed', async () => {
+  const f = await fixture()
+  try {
+    const set = '!mp set 2 3 16'
+    const invite = '!mp invite SyntheticPlayer'
+    assert.equal((await f.session.chatBatch({ ...f.target(), text: [set, set, invite].join('\n') })).ok, true)
+    const settingsReply = 'Changed match settings to 16 slots, TeamVs, ScoreV2'
+    f.peer().write(`:BanchoBot PRIVMSG #mp_9 :${settingsReply}\n`)
+    await until(() => f.session.state.messages.some(message => message.text === settingsReply))
+    assert.deepEqual(f.session.state.messages.filter(message => message.text === set).map(message => message.delivery), ['unconfirmed', 'unconfirmed'])
+
+    const now = performance.now.bind(performance)
+    const clock = mock.method(performance, 'now', () => now() + 15000)
+    try {
+      const inviteReply = 'Invited SyntheticPlayer to the room'
+      f.peer().write(`:BanchoBot PRIVMSG #mp_9 :${inviteReply}\n`)
+      await until(() => f.session.state.messages.some(message => message.text === inviteReply))
+      assert.equal(f.session.state.messages.find(message => message.text === invite)?.delivery, 'unconfirmed')
+    } finally { clock.mock.restore() }
+  } finally { await f.close() }
+})
+
+test('a BanchoBot reply after reconnect leaves the previous !mp set row unconfirmed', async () => {
+  const f = await fixture()
+  try {
+    const command = '!mp set 2 3 16'
+    const epoch = f.target().roomEpoch
+    assert.equal((await f.session.chatBatch({ ...f.target(), text: command })).ok, true)
+    await until(() => f.sent.some(message => message.line === `PRIVMSG #mp_9 :${command}`))
+    f.session.suspend()
+    f.session.resume()
+    await until(() => Boolean(f.session.state.room?.joined && f.target().roomEpoch !== epoch && !f.session.state.pending))
+    const reply = 'Changed match settings to 16 slots, TeamVs, ScoreV2'
+    f.peer().write(`:BanchoBot PRIVMSG #mp_9 :${reply}\n`)
+    await until(() => f.session.state.messages.some(message => message.kind === 'bot' && message.text === reply))
+    assert.equal(f.session.state.messages.find(message => message.kind === 'self' && message.text === command)?.delivery, 'unconfirmed')
+    assert.equal(f.sent.filter(message => message.line === `PRIVMSG #mp_9 :${command}`).length, 1)
+  } finally { await f.close() }
+})
+
 test('concurrent submissions are rejected and changing conversation retains only unsent lines', async () => {
   const f=await fixture()
   try {

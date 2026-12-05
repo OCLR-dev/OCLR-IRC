@@ -660,6 +660,10 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
     "zh-Hans": "执行结果待核对",
     "en": "Execution needs confirmation"
   },
+  "執行結果已核對": {
+    "zh-Hans": "执行结果已核对",
+    "en": "Execution confirmed"
+  },
   "執行逐步計畫": {
     "zh-Hans": "执行逐步计划",
     "en": "Run step-by-step plan"

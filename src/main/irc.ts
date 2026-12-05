@@ -12,7 +12,7 @@ import type { MapProfile, MapPlanPreview } from '../shared/map-profile.ts'
 import { Operations } from './operations.ts'
 import type { OperationStore } from './operation-store.ts'
 import { countdownEvent } from '../shared/countdown.ts'
-import { relayCommand } from '../shared/relay-command.ts'
+import { confirmsTypedCommand, relayCommand } from '../shared/relay-command.ts'
 import { mpCommand } from '../shared/mp-command.ts'
 import net from 'node:net'
 import { BANCHO_DESTINATION, ProxyConnectionError } from './network.ts'
@@ -40,6 +40,7 @@ interface RoomView {
   timer: ReturnType<typeof setTimeout> | null
 }
 const MAX_ROOMS = 8
+const CHAT_COMMAND_REPLY_MS = 15000
 const refereeListHeader = /^(?:Match referees|Referees):\s*(.*)$/
 interface Timing { retryBaseMs: number; retryMaxMs: number; stableMs: number; floodMs: number; queryMs: number; creationMs: number; loginMs: number; heartbeatMs: number; heartbeatTimeoutMs: number; roomRefreshMs: number }
 const defaults: Timing = { retryBaseMs: 1000, retryMaxMs: 30000, stableMs: 60000, floodMs: 1000, queryMs: 8000, creationMs: 15000, loginMs: 15000, heartbeatMs: 30000, heartbeatTimeoutMs: 15000, roomRefreshMs: 1000 }
@@ -57,6 +58,7 @@ export class IrcSession extends EventEmitter {
   private loginTimer: ReturnType<typeof setTimeout> | null = null
   private auth: { username: string; password: string } | null = null
   private nextMessage = 0
+  private typedCommands = new WeakMap<Message, { epoch: number; deadline: number }>()
   private lastQueryAt = 0
   private roomEpoch = 0
   private departing = new Set<string>()
@@ -136,14 +138,31 @@ export class IrcSession extends EventEmitter {
     view.totalMessages++
     // Adjacent replies share a row index, including when raw history trims the first reply.
     if (!queryReply || view.messages.at(-1)?.queryReply !== queryReply) view.totalMessageRows++
-    view.messages.push({ id: ++this.nextMessage, rowIndex: view.totalMessageRows, time: new Date().toISOString(), kind, sender: redact(sender), text: redact(text), ...(delivery ? { delivery } : {}), ...(queryReply ? { queryReply } : {}) })
-    this.emit('message', { roomId: view.room.id, roomEpoch: view.room.epoch, message: { ...view.messages.at(-1)! }, matchChat: playerChat && view.room.kind === 'match' && view.room.joined })
+    const message: Message = { id: ++this.nextMessage, rowIndex: view.totalMessageRows, time: new Date().toISOString(), kind, sender: redact(sender), text: redact(text), ...(delivery ? { delivery } : {}), ...(queryReply ? { queryReply } : {}) }
+    view.messages.push(message)
+    this.emit('message', { roomId: view.room.id, roomEpoch: view.room.epoch, message: { ...message }, matchChat: playerChat && view.room.kind === 'match' && view.room.joined })
     if (view.messages.length > 1000) view.messages = view.messages.slice(-1000)
     if (view.room.id !== this.selected && kind !== 'self') {
       view.unread = Math.min(999, view.unread + 1)
       const nick = this.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll('_', '[ _]')
       if (kind !== 'system' && new RegExp(`(^|[^a-z0-9_])${nick}($|[^a-z0-9_])`, 'i').test(text)) view.mentions = Math.min(999, view.mentions + 1)
     }
+    return message
+  }
+  private observeTypedCommand(view: RoomView, reply: string) {
+    if (!/^(?:Changed |Added |Invited |Countdown ends in |Beatmap changed to: |Enabled |Disabled all mods, |The match has started|Match starts in |Queued the match to start in |Aborted the match)/i.test(reply)) return
+    const now = performance.now()
+    const matches = view.messages.filter(message => {
+      const pending = this.typedCommands.get(message)
+      if (pending?.epoch !== view.room.epoch || now >= pending.deadline) return false
+      const command = message.text.toLowerCase().replace(/ +/g, ' ')
+      return confirmsTypedCommand(command, reply)
+    })
+    // BanchoBot replies contain no request ID. Only update an unambiguous row.
+    if (matches.length !== 1) return
+    const [message] = matches
+    this.typedCommands.delete(message)
+    message.delivery = 'observed'
   }
   private send(line: string) {
     if (!this.socket || this.socket.destroyed || /[\r\n\0]/.test(line) || Buffer.byteLength(line) > 510) throw new Error('無法送出此請求。')
@@ -886,7 +905,11 @@ export class IrcSession extends EventEmitter {
     onDispatch?.()
     this.send(`PRIVMSG ${view.room.channel} :${text}`); this.lastQueryAt = Date.now()
     const command = isChatCommand(text)
-    this.note(view, text, 'self', this.username, command ? 'unconfirmed' : 'sent', !command); view.error = null; this.publish()
+    const message = this.note(view, text, 'self', this.username, command ? 'unconfirmed' : 'sent', !command)
+    if (view.room.kind === 'match' && /^!mp +(?:set|addref|invite|timer|map|mods|start|abort)(?: +|$)/i.test(text)) {
+      this.typedCommands.set(message, { epoch: view.room.epoch, deadline: performance.now() + CHAT_COMMAND_REPLY_MS })
+    }
+    view.error = null; this.publish()
   }
   async chatBatch(input: unknown): Promise<{ok: boolean; error?: string; remainingText?: string}> {
     const view = this.target(input), lines = chatLines((input as {text?: unknown}).text, view.room.channel)
@@ -992,6 +1015,7 @@ export class IrcSession extends EventEmitter {
     const queryReply = observing && view.collector?.isReply(body) ? 'settings' : refsHeading || knownRef ? 'listrefs' : undefined
     this.note(view, body, bot ? 'bot' : self ? 'self' : 'chat', sender, undefined, !bot && !self && !isChatCommand(body), queryReply)
     if (bot && room.joined && room.kind === 'match') {
+      this.observeTypedCommand(view, body)
       this.operations.observe(room.id, room.epoch, this.generation, body)
       if (/^All players are ready[!.]?$/.test(body)) this.emit('room-notification', 'ready', room.channel)
       if (/^The match has finished[!.]?$/.test(body)) this.emit('room-notification', 'finished', room.channel)

@@ -221,11 +221,21 @@ async function main() {
   assert.equal((await js('window.oclr.openMessageLink("https://unknown.invalid")')).ok, false)
   await delay(300)
   fs.writeFileSync(path.join(output, 'workspace-chat-synthetic.png'), (await capture()).toPNG())
-  // The earlier manual !mp map schedules one settings refresh. Finish
-  // that interaction before testing history scrolling: its inspector updates
-  // change the viewport height and its replies append additional chat rows.
-  const mapDispatch = sent.lastIndexOf('PRIVMSG #mp_900000001 :!mp map 3645174 0')
-  await until(async () => sent.slice(mapDispatch + 1).includes('PRIVMSG #mp_900000001 :!mp settings') &&
+  const settingsCommand = '!mp set 2 3 16'
+  const settingsConfirmation = 'Changed match settings to 16 slots, TeamVs, ScoreV2'
+  const commandLabel = label => js(`Array.from(document.querySelectorAll('.message-row.self .message-text')).some(row =>
+    row.textContent.startsWith(${JSON.stringify(settingsCommand)}) && row.querySelector('.delivery-note')?.textContent === ${JSON.stringify(label)})`)
+  await fill('[name=chat]', settingsCommand)
+  await js('document.querySelector(".composer").requestSubmit()')
+  const settingsWire = `PRIVMSG #mp_900000001 :${settingsCommand}`
+  await until(() => sent.includes(settingsWire))
+  await until(() => commandLabel('執行結果待核對'))
+  peer.write(`:BanchoBot PRIVMSG #mp_900000001 :${settingsConfirmation}\n`)
+  await until(() => commandLabel('執行結果已核對'))
+  assert.equal(sent.filter(line => line === settingsWire).length, 1)
+  // Finish the refresh before testing history scrolling. Inspector updates
+  // change the viewport height and settings replies append additional rows.
+  await until(async () => sent.slice(sent.indexOf(settingsWire) + 1).includes('PRIVMSG #mp_900000001 :!mp settings') &&
     await js('(async () => {const s=await window.oclr.snapshot();return !s.pending && s.room.syncState === "complete" && s.room.referee === "listed"})()'), 120)
   peer.write(Array.from({ length: 1200 }, (_, i) => `:Player PRIVMSG #mp_900000001 :SYNTHETIC row ${i}\n`).join(''))
   await until(() => js('(async () => (await window.oclr.snapshot()).messages.some(m=>m.text === "SYNTHETIC row 1199"))()'))

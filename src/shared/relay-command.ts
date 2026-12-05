@@ -1,4 +1,4 @@
-import { countdownEvent } from './countdown.ts'
+import { countdownEvent, type CountdownEvent } from './countdown.ts'
 import { validateModCombination } from './mp-command.ts'
 
 /** Website relay commands are bounded MP commands, never raw IRC or credentials. */
@@ -16,18 +16,13 @@ export function relayCommand(value: unknown): string {
 /** A wire write is not acceptance. Only a subsequent scoped BanchoBot reply can confirm. */
 export function relayReply(command: string, text: string): 'confirmed' | 'failed' | null {
   if (/^(?:You (?:are not|must be)|Invalid |Failed to |User not found|No user found|Beatmap not found|The beatmap could not be found)/i.test(text)) return 'failed'
-  if (confirmsMods(command, text)) return 'confirmed'
   if (confirmsSettings(command, text) || confirmsMods(command, text)) return 'confirmed'
   const timer = /^!mp timer ([1-9]\d{0,3})$/.exec(command)
-  if (timer) {
-    const event = countdownEvent(text, 0)
-    if (event?.kind === 'timer' && event.value.status === 'active' && Date.parse(event.value.deadline!) === Number(timer[1]) * 1000) return 'confirmed'
-  }
+  if (timer && confirmsCountdown('timer', Number(timer[1]), text)) return 'confirmed'
   const addref = /^!mp addref ([A-Za-z0-9_\[\]-]{1,50})$/.exec(command)
   const added = /^Added (.+) to the match referees\.?$/.exec(text)
-  const nick = (name: string) => name.trim().replace(/ /g, '_').toLowerCase()
-  if (addref && added && nick(addref[1]) === nick(added[1])) return 'confirmed'
-  const map = /^!mp map (\d+)/.exec(command)
+  if (samePlayer(addref?.[1], added?.[1])) return 'confirmed'
+  const map = /^!mp map ([1-9]\d{0,9})(?: [0-3])?$/.exec(command)
   if (map) {
     const modern = /^Changed beatmap to (https?:\/\/[^\s]+)(?:\s|$)/i.exec(text)
     const legacy = /^Beatmap changed to:\s+(.+)$/i.exec(text)
@@ -45,6 +40,27 @@ export function relayReply(command: string, text: string): 'confirmed' | 'failed
   return null
 }
 
+function samePlayer(requested: string | undefined, observed: string | undefined): boolean {
+  const nick = (name: string) => name.trim().replaceAll(' ', '_').toLowerCase()
+  return !!requested && !!observed && nick(requested) === nick(observed)
+}
+
+function confirmsCountdown(kind: CountdownEvent['kind'], seconds: number, reply: string): boolean {
+  const event = countdownEvent(reply, 0)
+  return event?.kind === kind && event.value.deadline !== null && Date.parse(event.value.deadline) === seconds * 1000
+}
+
+/** Observe the effect mentioned in the chat reply, including a scheduled start or a sent invite. */
+export function confirmsTypedCommand(command: string, reply: string): boolean {
+  if (relayReply(command, reply) === 'confirmed') return true
+  if (command === '!mp start') return /^The match has started[!.]?$/.test(reply)
+  const start = /^!mp start ([1-9]\d{0,3})$/.exec(command)
+  if (start) return confirmsCountdown('start', Number(start[1]), reply)
+  const invite = /^!mp invite ([A-Za-z0-9_\[\]-]{1,50})$/.exec(command)
+  const invited = /^Invited (.+) to the room\.?$/.exec(reply)
+  return samePlayer(invite?.[1], invited?.[1])
+}
+
 export function confirmsMods(command: string, reply: string): boolean {
   const requested = /^!mp mods (.+)$/.exec(command);
   const observed = /^(?:Enabled (.+)|Disabled all mods), (enabled|disabled) FreeMod\.?$/i.exec(reply);
@@ -54,10 +70,10 @@ export function confirmsMods(command: string, reply: string): boolean {
     const name = value.replace(/[ -]/g, "").toUpperCase();
     return aliases[name] ?? (/^(?:NF|EZ|HD|HR|DT|HT|NC|FL|FI|SD|PF|SO|MR|[1-9]K)$/.test(name) ? name : null);
   };
-  const words = requested[1].split(" ");
-  const freemod = words.includes("Freemod");
+  const words = requested[1].toUpperCase().split(" ");
+  const freemod = words.includes("FREEMOD");
   if (freemod !== (observed[2].toLowerCase() === "enabled")) return false;
-  const desired = words.filter(m => !["None", "Freemod"].includes(m)).map(normalize);
+  const desired = words.filter(m => !["NONE", "FREEMOD"].includes(m)).map(normalize);
   const actual = observed[1] ? observed[1].split(/,\s*/).map(normalize) : [];
   if (desired.includes(null) || actual.includes(null) || new Set(actual).size !== actual.length) return false;
   const matches = (expected: (string | null)[]) => expected.sort().join(",") === actual.sort().join(",");
