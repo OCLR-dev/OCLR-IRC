@@ -1,5 +1,9 @@
 // Application-authored text only. Interpolation values and external content remain literal.
 export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
+  "IRC 連線方式": {"zh-Hans":"IRC 连接方式","en":"IRC connection"},
+  "本機 WebSocket": {"zh-Hans":"本机 WebSocket","en":"Local WebSocket"},
+  "OCLR 伺服器 HTTPS": {"zh-Hans":"OCLR 服务器 HTTPS","en":"OCLR server HTTPS"},
+  "複製本機配對碼": {"zh-Hans":"复制本机配对码","en":"Copy local pairing key"},
   "應用程式更新": {"zh-Hans": "应用程序更新", "en": "App updates"},
   "檢查更新": {"zh-Hans": "检查更新", "en": "Check for updates"},
   "正在檢查更新…": {"zh-Hans": "正在检查更新…", "en": "Checking for updates…"},

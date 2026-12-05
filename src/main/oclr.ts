@@ -116,7 +116,7 @@ export class OclrSession extends EventEmitter {
     if (this.refreshing) await this.refreshing
     if (this.pair && this.now() >= this.pair.accessUntil) await this.refresh()
     if (!this.pair || generation !== this.generation) throw new OclrError('CANCELLED')
-    // Relay mutations have at-most-once delivery: never retry a lost response.
+    // The relay owns sync sequence numbers and bounded transport recovery.
     return this.http.request(`/api/referee/v1/fixtures/${fixtureId}/relay`, {method: 'POST', token: this.pair.access_token, body, signal: this.controller.signal, maxBytes: 131072})
   }
   async login() {

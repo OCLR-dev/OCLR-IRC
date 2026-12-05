@@ -38,6 +38,7 @@ const payloadSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('attempt_resolved'), pickId: uuid, attemptId: uuid, status: z.enum(['completed', 'tied', 'aborted']), winnerTeamId: uuid.nullable() }),
   z.object({ type: z.literal('attempt_replayed'), pickId: uuid }),
   z.object({ type: z.literal('selection_voided'), selectionId: uuid }),
+  z.object({ type: z.literal('selection_restored'), selectionId: uuid }),
   z.object({ type: z.literal('settings_saved'), settings: refereeSettingsSchema }),
   z.object({ type: z.literal('dependencies_reconfirmed') }),
   z.object({ type: z.literal('policy_configured'), policy: refereePolicySchema, revision: z.number().int().positive() })

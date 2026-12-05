@@ -1,5 +1,7 @@
 # GitHub Release CI
 
+2026-12-05 v0.9.5 加入裁判面板本機 WebSocket 連線，保留 HTTPS 中繼，並改善 IRC 回執與 Windows 更新。見 [更新說明](releases/v0.9.5.md)。
+
 2026-12-02 v0.9.4 修正 Linux RPM 的安裝目錄權限，一般帳號可直接啟動。見 [更新說明](releases/v0.9.4.md)。
 
 2026-12-02 v0.9.3 加入 Linux x64 RPM 與 AppImage。見 [更新說明](releases/v0.9.3.md)。

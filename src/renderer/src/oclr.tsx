@@ -11,6 +11,9 @@ const commandNames: Record<string, string> = { make: '建立房間', set: '房�
 const statusNames = { pending: '待開始', playing: '進行中', completed: '已完成', tied: '平手', aborted: '已中止' }
 export function OclrView({ account, roomActions }: { account: ReactNode; roomActions: ReactNode }) {
   const [state, setState] = useState<OclrSnapshot>(emptyOclrState)
+  const [mode, setMode] = useState<'local' | 'https'>(() =>
+    localStorage.getItem('oclr.irc.transport') === 'https' ? 'https' : 'local'
+  )
   const [phase, setPhase] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState<string | null>(null)
@@ -60,7 +63,40 @@ export function OclrView({ account, roomActions }: { account: ReactNode; roomAct
     {authorized && <>
       <div className="workbench-binding">
     {authorized && <section className="oclr-session account-pairing" aria-label={tr("帳號配對")}><div><strong>{tr("帳號配對")}</strong><span>IRC：{state.pairing.ircUsername ?? tr("未連線")} · OCLR：{state.subject!.username}</span><span role="status">{state.pairing.status === 'mismatch' ? tr("暱稱不符") : state.pairing.status === 'unknown' ? tr("尚未配對") : tr("帳號名稱相符・已自動核對")}</span></div></section>}
-    {authorized && <section className="oclr-session website-projection" aria-label={tr("網站 IRC 投影")}><div><strong>{tr("網站 IRC 投影")}</strong><span role="status">{state.relay.status === 'connected' ? state.relay.roomId ? tr("已投影 #mp_{{v0}}", { v0: state.relay.roomId }) : tr("已連接，尚未連結比賽房間") : state.relay.status === 'connecting' ? tr("正在連接…") : tr(state.relay.error) || tr("尚未啟用")}</span></div><Button isDisabled={busy || !state.selectedFixtureId || state.relay.status === 'connecting' || state.relay.status !== 'connected' && state.pairing.status !== 'nickname_matched'} onPress={() => api && void perform(() => state.relay.status === 'connected' ? api.stopRelay() : api.startRelay())}>{state.relay.status === 'connected' ? tr("停止投影") : tr("連接網站 IRC")}</Button></section>}
+    {authorized && (
+      <section className="oclr-session website-projection" aria-label={tr("網站 IRC 投影")}>
+        <div>
+          <strong>{tr("網站 IRC 投影")}</strong>
+          <WorkspaceSelect
+            label={tr("IRC 連線方式")}
+            value={mode}
+            disabled={busy || state.relay.status === 'connected' || state.relay.status === 'connecting'}
+            options={[{value:'local', label:tr("本機 WebSocket")}, {value:'https', label:tr("OCLR 伺服器 HTTPS")}]}
+            onChange={value => {
+              const next = value === 'https' ? 'https' : 'local'
+              localStorage.setItem('oclr.irc.transport', next)
+              setMode(next)
+            }}
+          />
+          {mode === 'local' && state.relay.status === 'connected' && (
+            <Button isDisabled={busy} onPress={() => api && void perform(() => api.copyLocalRelayKey(), 'local-key')}>
+              {copied === 'local-key' ? tr("已複製") : tr("複製本機配對碼")}
+            </Button>
+          )}
+          <span role="status">
+            {state.relay.status === 'connected'
+              ? state.relay.roomId ? tr("已投影 #mp_{{v0}}", { v0: state.relay.roomId }) : tr("已連接，尚未連結比賽房間")
+              : state.relay.status === 'connecting' ? tr("正在連接…") : tr(state.relay.error) || tr("尚未啟用")}
+          </span>
+        </div>
+        <Button
+          isDisabled={busy || !state.selectedFixtureId || state.relay.status === 'connecting' || state.relay.status !== 'connected' && state.pairing.status !== 'nickname_matched'}
+          onPress={() => api && void perform(() => state.relay.status === 'connected' ? api.stopRelay() : api.startRelay(mode))}
+        >
+          {state.relay.status === 'connected' ? tr("停止投影") : tr("連接網站 IRC")}
+        </Button>
+      </section>
+    )}
       </div>
       <div className="oclr-grid">
         <aside className="oclr-fixtures" aria-label={tr("本人場次")}><span className="small-label">{tr("指派場次")}</span><WorkspaceSelect className="oclr-fixture-picker" label={tr("切換執裁場次")} value={state.selectedFixtureId ?? ''} disabled={busy || state.fixturesLoading || !state.fixtures.length} onChange={value => { if (api) void perform(() => api.selectFixture(value)) }} options={state.fixtures.map(f => ({ value: f.fixtureId, label: `${f.edition.name} · ${f.round.name} · ${f.label}` }))} />{state.fixturesLoading && !state.fixtures.length && <p className="oclr-hint" role="status"><Spinner size="sm" />{tr("讀取中…")}</p>}{!state.fixturesLoading && state.fixtures.length === 0 && <p className="oclr-hint">{tr("目前沒有可讀的指派場次。")}</p>}

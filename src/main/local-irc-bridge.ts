@@ -1,0 +1,639 @@
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
+import { once } from 'node:events'
+import { WebSocketServer, WebSocket } from 'ws'
+import { z } from 'zod'
+import type { OclrSession } from './oclr.ts'
+import { relayCommand, relayReply } from '../shared/relay-command.ts'
+import { isSavedTurnNotice } from '../shared/oclr-website/referee-sync.ts'
+import { localEventPlan } from './local-relay-plan.ts'
+
+export const localPort = 24819
+const path = '/oclr-irc/v1'
+const message = z.object({
+  id: z.string(),
+  at: z.string(),
+  sender: z.string(),
+  text: z.string(),
+})
+const receiptStatus = z.enum([
+  'sent',
+  'notified',
+  'confirmed',
+  'failed',
+  'unknown',
+])
+const action = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('queue'),
+      requestKey: z.uuid(),
+      text: z.string().min(1).max(300),
+    })
+    .strict(),
+  z.object({ action: z.literal('sync_selection'), eventId: z.uuid() }).strict(),
+])
+const sync = z.object({
+  sequence: z.number(),
+  roomId: z.number().optional(),
+  projection: z.object({
+    status: z.enum(['connected', 'disconnected']),
+    messages: z.array(message),
+  }),
+  receipts: z.array(
+    z.object({
+      commandId: z.uuid(),
+      status: receiptStatus,
+      reason: z.string().optional(),
+    }),
+  ),
+})
+type Status = z.infer<typeof receiptStatus> | 'queued' | 'sending'
+type Command = {
+  id: string
+  requestKey: string
+  text: string
+  target: string
+  createdAt: string
+  status: Status
+  recordError: string | null
+  automation: null
+  group: string | null
+  dispatchedAt?: number
+  awaitingMpClosure?: true
+  start?: {
+    pickId: string
+    attemptId: string
+    beatmapId: number
+    dependencyFingerprint: string
+    expectedRevision: number
+  }
+  baseline?: string[]
+}
+
+function observed(
+  messages: z.infer<typeof message>[],
+  command: Command,
+  username: string,
+) {
+  const nick = (s: string) => s.replace(/ /g, '_').toLowerCase()
+  let own = false,
+    map: number | null = null
+  for (const m of messages) {
+    const changed =
+      m.sender === 'BanchoBot' &&
+      /^(?:Beatmap changed to:?|Changed beatmap to|Beatmap:) /i.test(m.text)
+    if (changed) {
+      if (own && !m.text.startsWith('Beatmap:') && command.start) return false
+      map =
+        Number(
+          /https:\/\/osu\.ppy\.sh\/(?:b|beatmaps)\/([1-9]\d*)(?=[\s\])]|$)/.exec(
+            m.text,
+          )?.[1],
+        ) || null
+    }
+    if (
+      command.baseline?.includes(m.id) ||
+      Date.parse(m.at) < command.dispatchedAt!
+    )
+      continue
+    if (/^!mp(?:\s|$)/i.test(m.text)) {
+      if (own) return false
+      own = m.text === command.text && nick(m.sender) === nick(username)
+      continue
+    }
+    if (!own || m.sender !== 'BanchoBot') continue
+    if (command.start) {
+      if (
+        /^(?:Aborted the match start timer|Aborted the match|Countdown aborted)[!.]?$/.test(
+          m.text,
+        )
+      )
+        return false
+      if (
+        map === command.start.beatmapId &&
+        /^The match has started[!.]?$/.test(m.text)
+      )
+        return true
+    } else if (
+      /^!mp (?:map |mods |timer |abort$|aborttimer$)/.test(command.text) &&
+      relayReply(command.text, m.text) === 'confirmed'
+    )
+      return true
+  }
+  return false
+}
+
+export class LocalIrcBridge {
+  private readonly key = randomBytes(24).toString('hex')
+  private readonly id = randomUUID()
+  private server?: WebSocketServer
+  private peer?: WebSocket
+  private fixture = ''
+  private subject = 0
+  private room = 0
+  private username = ''
+  private online = false
+  private messages: z.infer<typeof message>[] = []
+  private commands: Command[] = []
+  private accepted = new Map<string, string>()
+  private closed = false
+  private closeCheckAt = 0
+  private checkingClose = false
+  private refreshAt = 0
+  private dispatchPeer?: WebSocket
+  markWritten(id: string) {
+    const c = this.commands.find((item) => item.id === id)
+    if (c) c.dispatchedAt = Date.now()
+  }
+  confirmed(id: string) {
+    return this.commands.some((c) => c.id === id && c.status === 'confirmed')
+  }
+  private currentStep(
+    w: NonNullable<OclrSession['state']['panel']>['workspace'],
+    c: Command,
+  ) {
+    try {
+      return (
+        !c.group || localEventPlan(w, c.group, this.subject).includes(c.text)
+      )
+    } catch {
+      return false
+    }
+  }
+  canDispatch(id: string) {
+    const state = this.oclr.state,
+      w = state.panel?.workspace
+    const c = this.commands.find((item) => item.id === id)
+    if (
+      !c ||
+      !this.peer ||
+      this.peer !== this.dispatchPeer ||
+      this.peer.readyState !== WebSocket.OPEN ||
+      this.closed ||
+      state.panelState !== 'fresh' ||
+      state.subject?.osuId !== this.subject ||
+      !w?.canRecord ||
+      w.fixture.id !== this.fixture
+    )
+      return false
+    if (c.text === '!mp close' && !w.projection.complete) return false
+    return this.currentStep(w, c)
+  }
+  private oclr: OclrSession
+  private origin: string
+  private fetcher: typeof fetch
+  constructor(oclr: OclrSession, origin: string, fetcher: typeof fetch) {
+    this.oclr = oclr
+    this.origin = origin
+    this.fetcher = fetcher
+  }
+  copyKey(copy: (s: string) => void) {
+    if (!this.server || this.closed) throw Error('Local relay unavailable')
+    copy(this.key)
+  }
+  get awaitingRoomClosure() {
+    return this.commands.some(
+      (c) =>
+        c.text === '!mp close' &&
+        c.dispatchedAt !== undefined &&
+        c.status !== 'failed',
+    )
+  }
+  private snapshot() {
+    return {
+      connection: {
+        id: this.id,
+        roomId: this.room,
+        ircUsername: this.username,
+        status: this.online ? 'connected' : 'disconnected',
+        connected: this.online,
+        bpSync: true,
+        lastSeenAt: new Date().toISOString(),
+      },
+      messages: this.messages,
+      commands: this.commands
+        .slice(-50)
+        .map(
+          ({ baseline: _baseline, group: _group, dispatchedAt: _sent, ...c }) =>
+            c,
+        ),
+    }
+  }
+  private publish() {
+    if (this.peer?.readyState === WebSocket.OPEN) {
+      if (this.peer.bufferedAmount > 512000) this.peer.terminate()
+      else
+        this.peer.send(JSON.stringify({ type: 'state', view: this.snapshot() }))
+    }
+  }
+  private async listen() {
+    const server = new WebSocketServer({
+      host: '127.0.0.1',
+      port: localPort,
+      path,
+      maxPayload: 4096,
+      perMessageDeflate: false,
+      verifyClient: ({
+        req,
+        origin,
+      }: {
+        req: IncomingMessage
+        origin: string
+      }) =>
+        !this.closed &&
+        !this.peer &&
+        server.clients.size < 4 &&
+        origin === this.origin &&
+        req.url === path &&
+        req.headers.host === '127.0.0.1:' + localPort &&
+        req.socket.remoteAddress === '127.0.0.1',
+    })
+    this.server = server
+    server.on('connection', (socket) => {
+      const nonce = randomBytes(24).toString('hex')
+      const timeout = setTimeout(() => socket.terminate(), 8000)
+      let busy = false
+      socket.on('error', () => socket.terminate())
+      socket.once('close', () => {
+        clearTimeout(timeout)
+        if (this.peer === socket) {
+          this.peer = undefined
+          for (const c of this.commands)
+            if (c.status === 'queued') {
+              c.status = 'failed'
+              c.recordError = 'relay:target_changed'
+            }
+        }
+      })
+      socket.send(JSON.stringify({ type: 'challenge', nonce }))
+      socket.on('message', async (data, binary) => {
+        try {
+          if (binary || this.closed || busy) throw Error()
+          const input = JSON.parse(data.toString())
+          if (this.peer !== socket) {
+            if (
+              this.peer ||
+              !this.oclr.state.panel?.workspace.canRecord ||
+              this.oclr.state.panelState !== 'fresh' ||
+              input.type !== 'pair' ||
+              input.fixtureId !== this.fixture ||
+              input.subject !== this.subject ||
+              !/^[a-f0-9]{48}$/.test(input.nonce) ||
+              !/^[a-f0-9]{64}$/.test(input.proof)
+            )
+              throw Error()
+            const proof = (role: string) =>
+              createHmac('sha256', Buffer.from(this.key, 'hex'))
+                .update(
+                  [role, this.fixture, this.subject, nonce, input.nonce].join(
+                    '|',
+                  ),
+                )
+                .digest()
+            if (
+              !timingSafeEqual(
+                proof('browser'),
+                Buffer.from(input.proof, 'hex'),
+              )
+            )
+              throw Error()
+            this.peer = socket
+            clearTimeout(timeout)
+            socket.send(
+              JSON.stringify({
+                type: 'paired',
+                proof: proof('desktop').toString('hex'),
+              }),
+            )
+            this.publish()
+          } else {
+            if (
+              input.type !== 'request' ||
+              !z.uuid().safeParse(input.id).success
+            )
+              throw Error()
+            busy = true
+            try {
+              await this.enqueue(action.parse(input.body), socket)
+              socket.send(
+                JSON.stringify({
+                  type: 'reply',
+                  id: input.id,
+                  ok: true,
+                  view: this.snapshot(),
+                }),
+              )
+            } catch {
+              if (socket.readyState === WebSocket.OPEN)
+                socket.send(
+                  JSON.stringify({ type: 'reply', id: input.id, ok: false }),
+                )
+            } finally {
+              busy = false
+            }
+          }
+        } catch {
+          socket.close(1008)
+        }
+      })
+    })
+    await once(server, 'listening')
+  }
+  private async enqueue(input: z.infer<typeof action>, peer: WebSocket) {
+    const key = input.action === 'queue' ? input.requestKey : input.eventId
+    const signature = JSON.stringify(input)
+    const access = this.oclr.state
+    if (
+      this.closed ||
+      this.peer !== peer ||
+      !access.panel?.workspace.canRecord ||
+      access.subject?.osuId !== this.subject ||
+      access.selectedFixtureId !== this.fixture
+    )
+      throw Error('Authorization changed')
+    if (this.accepted.has(key)) {
+      if (this.accepted.get(key) !== signature) throw Error()
+      return
+    }
+    if (
+      this.accepted.size >= 2000 ||
+      this.commands.filter((c) => c.status === 'queued').length > 15
+    )
+      throw Error()
+    // Refresh the saved fixture and current grants, independently of browser input.
+    const cached = this.oclr.state
+    if (
+      cached.panelState !== 'fresh' ||
+      (input.action === 'sync_selection' &&
+        !cached.panel?.workspace.events.some((e) => e.id === input.eventId)) ||
+      (input.action === 'queue' &&
+        (input.text === '!mp close' || input.text.startsWith('!mp start ')))
+    )
+      await this.oclr.readPanel(true)
+    const state = this.oclr.state,
+      w = state.panel?.workspace
+    if (
+      this.closed ||
+      this.peer !== peer ||
+      !this.online ||
+      state.panelState !== 'fresh' ||
+      !w?.canRecord ||
+      w.fixture.id !== this.fixture ||
+      state.subject?.osuId !== this.subject
+    )
+      throw Error()
+    let texts: string[]
+    if (input.action === 'sync_selection') {
+      if (!this.room) throw Error()
+      texts = localEventPlan(w, input.eventId, this.subject)
+    } else {
+      if (!this.room) {
+        if (!/^!mp make [^\p{Cc}\p{Cf}\u2028\u2029]{1,200}$/u.test(input.text))
+          throw Error()
+      } else if (!isSavedTurnNotice(w, input.text)) {
+        if (relayCommand(input.text) !== input.text)
+          throw Error('Invalid command')
+        const countdown = /^!mp (?:timer|start) (\d+)$/.exec(input.text)
+        if (countdown && Number(countdown[1]) > 3600)
+          throw Error('Invalid countdown')
+        if (input.text === '!mp close' && !w.projection.complete) throw Error()
+      }
+      texts = [input.text]
+    }
+    for (const text of texts) {
+      const pick = w.projection.activeSelections.at(-1),
+        attempt = pick?.attempts.at(-1)
+      const start =
+        text.startsWith('!mp start ') &&
+        pick &&
+        attempt?.status === 'pending' &&
+        w.session
+          ? {
+              pickId: pick.id,
+              attemptId: attempt.id,
+              beatmapId: pick.beatmapId,
+              expectedRevision: w.session.revision,
+              dependencyFingerprint: w.dependencyFingerprint,
+            }
+          : undefined
+      this.commands.push({
+        id: randomUUID(),
+        requestKey: key,
+        text,
+        target: this.room ? '#mp_' + this.room : 'BanchoBot',
+        createdAt: new Date().toISOString(),
+        status: 'queued',
+        recordError: null,
+        automation: null,
+        group: input.action === 'sync_selection' ? key : null,
+        start,
+      })
+    }
+    this.accepted.set(key, signature)
+    this.publish()
+  }
+  private async checkClosure(c: Command) {
+    if (
+      !c.dispatchedAt ||
+      this.checkingClose ||
+      Date.now() < this.closeCheckAt ||
+      Date.now() - c.dispatchedAt > 600000
+    )
+      return
+    this.checkingClose = true
+    this.closeCheckAt = Date.now() + 15000
+    try {
+      const id = Number(c.target.slice(4))
+      const response = await this.fetcher(
+        'https://osu.ppy.sh/community/matches/' + id + '?limit=1',
+        {
+          headers: { Accept: 'application/json' },
+          redirect: 'error',
+          signal: AbortSignal.timeout(6000),
+        },
+      )
+      if (!response.ok) return
+      const data = await response.json()
+      const at = Date.parse(data.match?.end_time)
+      const event = data.events?.at(-1)
+      const closedAt = Number.isFinite(at)
+        ? at
+        : event?.id === data.latest_event_id &&
+            event?.user_id === null &&
+            event?.game == null &&
+            (['match-disbanded', 'match-abandoned'].includes(
+              event?.detail?.type,
+            ) ||
+              (event?.detail?.type === 'other' &&
+                /^(?:DISBAND|ABANDON|(?:The )?match (?:was )?(?:disbanded|abandoned)\.?)$/i.test(
+                  event.detail.text ?? '',
+                )))
+          ? Date.parse(event.timestamp)
+          : NaN
+      if (
+        !this.closed &&
+        data.match?.id === id &&
+        data.current_game_id === null &&
+        closedAt >= Math.floor(c.dispatchedAt / 1000) * 1000 &&
+        closedAt <= Date.now()
+      ) {
+        c.status = 'confirmed'
+        c.recordError = null
+        delete c.awaitingMpClosure
+        this.publish()
+      }
+    } catch {
+      /* The MP source is read-only and can be checked again. */
+    } finally {
+      this.checkingClose = false
+    }
+  }
+  async request(fixture: string, body: unknown) {
+    const b = z.object({ action: z.string() }).parse(body)
+    let sequence = 0,
+      command: Command | undefined
+    if (b.action === 'bind') {
+      const bind = z
+        .object({ roomId: z.number(), ircUsername: z.string() })
+        .parse(body)
+      this.fixture = fixture
+      this.subject = this.oclr.state.subject!.osuId
+      this.room = bind.roomId
+      this.username = bind.ircUsername
+      this.online = true
+      if (!this.oclr.state.panel?.workspace.canRecord) throw Error()
+      await this.listen()
+    } else if (b.action === 'sync') {
+      const state = this.oclr.state
+      if (state.panelState !== 'fresh' && Date.now() >= this.refreshAt) {
+        this.refreshAt = Date.now() + 15000
+        void this.oclr.readPanel(true)
+      }
+      if (
+        !state.panel?.workspace.canRecord ||
+        state.selectedFixtureId !== this.fixture ||
+        state.subject?.osuId !== this.subject
+      )
+        throw Error('Authorization changed')
+      const s = sync.parse(body)
+      sequence = s.sequence
+      this.online = s.projection.status === 'connected'
+      if (s.projection.messages.length || this.online)
+        this.messages = s.projection.messages
+      if (s.roomId) this.room = s.roomId
+      for (const receipt of s.receipts) {
+        const c = this.commands.find((item) => item.id === receipt.commandId)
+        if (!c || c.status === 'confirmed') continue
+        c.status = receipt.status
+        c.recordError = receipt.reason ? 'relay:' + receipt.reason : null
+        if (
+          c.text === '!mp close' &&
+          c.dispatchedAt &&
+          receipt.status !== 'failed'
+        ) {
+          c.status = 'unknown'
+          c.awaitingMpClosure = true
+        }
+        if (c.target === 'BanchoBot' && s.roomId) c.status = 'confirmed'
+      }
+      for (const c of this.commands.slice().reverse()) {
+        if (!c.dispatchedAt) continue
+        if (c.status === 'sent' || c.status === 'unknown') {
+          if (
+            Date.now() - c.dispatchedAt <=
+              Math.max(
+                45000,
+                Number(/^!mp start (\d+)$/.exec(c.text)?.[1] ?? 0) * 1000 +
+                  10000,
+              ) &&
+            c.target === '#mp_' + this.room &&
+            observed(this.messages, c, this.username)
+          ) {
+            c.status = 'confirmed'
+            c.recordError = null
+          }
+        }
+        // An intervening command ends correlation, including an identical timer.
+        break
+      }
+      const closing = this.commands
+        .slice()
+        .reverse()
+        .find((c) => c.awaitingMpClosure)
+      if (closing) void this.checkClosure(closing)
+      const active = this.commands.some(
+        (c) => c.status === 'sent' || c.status === 'sending',
+      )
+      if (
+        !active &&
+        state.panelState === 'fresh' &&
+        this.online &&
+        this.peer?.readyState === WebSocket.OPEN
+      ) {
+        for (const c of this.commands.filter(
+          (item) => item.status === 'queued',
+        )) {
+          const w = this.oclr.state.panel?.workspace
+          const previousFailed =
+            c.group &&
+            this.commands.some(
+              (p) =>
+                p.group === c.group &&
+                (p.status === 'failed' || p.status === 'unknown'),
+            )
+          if (
+            !w?.canRecord ||
+            previousFailed ||
+            !this.currentStep(w, c) ||
+            Date.now() - Date.parse(c.createdAt) > 120000
+          ) {
+            c.status = 'failed'
+            c.recordError =
+              'Automatic BP sync stopped. Check the saved BP event and preceding IRC step.'
+            continue
+          }
+          this.dispatchPeer = this.peer
+          c.status = 'sending'
+          if (c.text !== '!mp close') c.dispatchedAt = Date.now()
+          c.baseline = this.messages.map((m) => m.id)
+          command = c
+          break
+        }
+      }
+      if (state.panelState === 'fresh') this.publish()
+    } else this.stop()
+    return {
+      value: {
+        data: {
+          connectionId: this.id,
+          sequence,
+          command: command
+            ? { id: command.id, text: command.text, target: command.target }
+            : null,
+          bpSync: true,
+          scoreNotices: true,
+          namedScoreNotices: true,
+          receiptReasons: true,
+        },
+        meta: {
+          apiVersion: '1',
+          contractVersion: '1.1.0',
+          requestId: randomUUID(),
+          serverTime: new Date().toISOString(),
+        },
+      },
+    }
+  }
+  stop() {
+    this.closed = true
+    for (const peer of this.server?.clients ?? []) peer.terminate()
+    this.server?.close()
+    this.peer = undefined
+  }
+}

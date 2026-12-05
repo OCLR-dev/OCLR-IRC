@@ -6,6 +6,8 @@
 
 OCLR IRC is a desktop IRC client for osu! Chinese League Rookie (OCLR) referees. Chat across match rooms, see which players are ready, and change the beatmap or mods. You can also connect to the OCLR website to referee your assigned matches.
 
+The referee panel connects over a local WebSocket by default. Select the match in OCLR IRC, connect website IRC and copy the pairing key into the browser on the same computer. For separate devices, select OCLR server HTTPS on both ends.
+
 ## Quick start
 
 1. [Download the latest release](https://github.com/OCLR-dev/OCLR-IRC/releases/latest) for Windows x64, macOS (Apple Silicon), or Linux x64.
