@@ -125,6 +125,9 @@ test('pool revisions invalidate previews and Start confirmations without blockin
     await previewStart(f.session, f.target())
     f.session.replaceManualPool({revision:f.session.state.manualPool!.revision,entries})
     assert.throws(()=>f.session.previewMp({...f.target(),intent:{kind:'start'}}))
+    await until(() => f.session.relayReady(f.target(), '!mp start 10'))
+    f.session.relaySend({ ...f.target(), text: '!mp start 10' })
+    await until(() => f.sent.includes('PRIVMSG #mp_9 :!mp start 10'))
     f.session.logout();assert.equal(f.session.state.manualPool!.entries.length,0)
   }finally{await f.close()}
 })

@@ -26,8 +26,8 @@ export function applySlotChange(slots: PlayerSlot[], change: SlotChange): boolea
   return true
 }
 
-export function blankObservation(): Pick<Room, 'syncState' | 'observedAt' | 'beatmap' | 'mods' | 'slots' | 'phase' | 'match' | 'slotsVerified' | 'duration' | 'timer' | 'startCountdown'> {
-  return { syncState: 'unknown', observedAt: null, beatmap: null, mods: null, slots: [], phase: 'unknown', match: null, slotsVerified: false, duration: null, timer: null, startCountdown: null }
+export function blankObservation(): Pick<Room, 'syncState' | 'observedAt' | 'beatmap' | 'mods' | 'slots' | 'phase' | 'match' | 'slotsVerified' | 'duration' | 'timer' | 'startCountdown' | 'pick' | 'stage'> {
+  return { syncState: 'unknown', observedAt: null, beatmap: null, mods: null, slots: [], phase: 'unknown', match: null, slotsVerified: false, duration: null, timer: null, startCountdown: null, pick: null, stage: null }
 }
 export interface FieldObservation<T> {
   value: T | null
@@ -147,10 +147,17 @@ export class SettingsCollector {
     for (const change of this.slotChanges) {
       if (!applySlotChange(this.result.slots, change)) this.malformed = true
     }
+    const { beatmap, mods } = room
     Object.assign(room, structuredClone(this.result))
     room.slots.sort((a, b) => a.slot - b.slot)
     room.slotsVerified = !timedOut && !this.malformed && room.binding === 'verified' && this.count !== null && room.slots.length === this.count
     room.observedAt = this.capturedAt
     room.syncState = !timedOut && !this.malformed && room.binding === 'verified' && room.mode !== null && room.beatmap !== null && room.mods !== null && this.count !== null && room.slots.length === this.count ? 'complete' : 'partial'
+    // Omitted fields can keep previously observed display values for the same map.
+    // The collector's evidence and sync state describe only this query.
+    if (!this.malformed && room.binding === 'verified' && (!room.beatmap || room.beatmap.id === beatmap?.id)) {
+      room.beatmap ??= beatmap ?? null
+      room.mods ??= mods ?? null
+    }
   }
 }

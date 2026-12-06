@@ -18,6 +18,8 @@ OCLR IRC 是 osu! Chinese League Rookie（OCLR）裁判使用的桌面 IRC 客�
 
 逐步套用譜面與 Mods 時，桌面會直接核對 BanchoBot 的換圖與 Mods 回覆。桌面通知可分別開關全員就緒、比賽開始和譜面結束。
 
+比賽狀態卡會顯示同房 BanchoBot 已核對的譜面、Mods 和開賽倒數。OCLR 的 BP／SCORE 公告可顯示當前階段與下一步；選圖公告和實際譜面相符時，曲名前會顯示圖池編號（例如 DT4）。
+
 ## 文件
 
 - [裁判使用指南](docs/user-guide.md)涵蓋各平台安裝、房間操作、網站連動與聊天記錄。

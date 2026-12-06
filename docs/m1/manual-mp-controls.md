@@ -54,7 +54,7 @@ Electron 測試透過真實 Main／sandboxed preload／renderer 和本機模擬 
 
 ### 逐操作觀測需求
 
-真實 settings 可省略 Active mods。明確換圖不要求舊地圖／Mods；明確設定 Mods 要求目前地圖，但不要求已知舊 Mods。兩者仍要求 Main 保存的房名、模式、玩家數及完整槽位觀測，並核對 generation、epoch、十秒有效期及裁判名單；Playing 繼續阻擋。Start／abort 與網站 relay 仍沿用完整觀測要求。送出新的 Mods 不會直接改寫觀測值；必須從後續回覆核對，缺省不推定 None。
+真實 settings 可省略 Active mods。明確換圖不要求舊地圖／Mods；明確設定 Mods 要求目前地圖，但不要求已知舊 Mods。兩者仍要求 Main 保存的房名、模式、玩家數及完整槽位觀測，並核對 generation、epoch、十秒有效期及裁判名單；Playing 繼續阻擋。桌面快捷 Start／abort 仍沿用完整觀測要求。送出新的 Mods 不會直接改寫觀測值；必須從後續回覆核對，缺省不推定 None。
 
 ### 開賽狀態與剩餘時間（#11，2026-10-30）
 
@@ -69,6 +69,12 @@ Main 從固定官方 `https://osu.ppy.sh/osu/{beatmapId}` 讀取公開譜面（�
 新增 `timer`（1–600 秒）、`start` 可選延遲（1–600 秒）與 `aborttimer` 結構化 intent。共用既有一次性預覽、人工確認、全連線節流與 Main 目標／裁判檢查；一般 timer／取消倒數只要求已核對的房名、模式、玩家／槽位，不依賴地圖或 Mods，延遲 start 維持完整開賽要求及非空玩家檢查。
 
 一般計時與開賽倒數各自記錄可信同房 BanchoBot 的觀測時間與估算截止時間。沒有回覆不推定開始；歸零顯示等待伺服器確認，只有開賽回覆才能轉 playing。送出 aborttimer 將現有計時觀測轉 unknown，兩種取消回覆各自確認，不互相冒充。倒數中及取消結果不明時阻擋換圖、Mods、再次 start 與相應 relay 變更；外部變更仍作廢預覽。斷線／休眠清除觀測，不重送計時指令。
+
+狀態卡會直接使用同房 BanchoBot 的換圖與 Mods 回覆。切換到不同譜面時等候新的 Mods 回覆，並按已核對的譜面 ID 讀取時長。收到實際開賽時記下當局的譜面和 Mods，按倍速估算剩餘時間。已取消或結束的一般計時在新開賽倒數或開打時清除。這些更新不會刷新操作授權所需的 settings 快照。
+
+網站 relay 發出的 BP 和 SCORE 公告會標示目前階段或下一步，本機裁判自己從聊天送出的同格式公告也適用。選圖公告的譜面 ID 和 BanchoBot 已核對的譜面相符時，曲名前會顯示圖池編號，例如 DT4。實際 Mods 仍以 BanchoBot 回覆為準。
+
+網站送出的 `!mp start` 依同房 IRC 連線和裁判名單核對，與桌面圖池計畫分開。BanchoBot 確認結束時會清除上一局的 Playing 判定；玩家進出後須重新核對才可判定空房。網站開賽不會因此觸發 `!mp settings`。
 
 回覆格式參考 [bancho.js 上游解析](https://github.com/ThePooN/bancho.js/blob/master/lib/Multiplayer/BanchoLobbyRegexes.js)，指令語義依 [osu! 官方管理指令](https://osu.ppy.sh/wiki/en/osu!_tournament_client/osu!tourney/Tournament_management_commands)。合成測試與真實回覆證據分開記錄；完整操作日誌／恢復與 OCLR context 尚依賴 #6、#7、#14，不宣稱 #11 全部驗收完成。
 
