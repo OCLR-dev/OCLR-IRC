@@ -1,6 +1,6 @@
 import { RoomCreationError } from './room-creation-error.ts'
 import { chatLines, isChatCommand } from '../shared/chat.ts'
-import { isBpNotice, isScoreNotice } from '../shared/bp-notice.ts'
+import { isBpNotice, isScoreNotice, matchStage } from '../shared/bp-notice.ts'
 import { ManualPool } from './manual-pool.ts'
 import { roomPlan, roomPlanMatches } from '../shared/room-plan.ts'
 import type { RoomPlanDefinition, RoomPlanPreview } from '../shared/room-plan.ts'
@@ -12,7 +12,7 @@ import type { MapProfile, MapPlanPreview } from '../shared/map-profile.ts'
 import { Operations } from './operations.ts'
 import type { OperationStore } from './operation-store.ts'
 import { countdownEvent } from '../shared/countdown.ts'
-import { confirmsCommandReply, hasWebsiteRefereeAccess, relayCommand, relayReply } from '../shared/relay-command.ts'
+import { confirmedBeatmap, confirmedRoomMods, confirmsCommandReply, hasWebsiteRefereeAccess, relayCommand, relayReply } from '../shared/relay-command.ts'
 import { mpCommand } from '../shared/mp-command.ts'
 import net from 'node:net'
 import { BANCHO_DESTINATION, ProxyConnectionError } from './network.ts'
@@ -173,6 +173,14 @@ export class IrcSession extends EventEmitter {
     const result = relayReply(pending.message.text, reply)
     if (result === 'confirmed') pending.message.delivery = 'observed'
     else if (roomChanged || result === 'failed' || /^(?:Enabled |Disabled all mods, )/i.test(reply)) this.mapPlan?.cancel()
+  }
+  private observeOclrNotice(room: Room, text: string) {
+    const stage = matchStage(redact(text))
+    if (!stage) return
+    room.stage = stage
+    if (stage.kind !== 'bp' || stage.action === 'BAN') return
+    if (!stage.withdrawn) room.pick = { beatmapId: stage.beatmapId, slot: stage.slot }
+    else if (room.pick?.beatmapId === stage.beatmapId && room.pick.slot === stage.slot) room.pick = null
   }
   private send(line: string) {
     if (!this.socket || this.socket.destroyed || /[\r\n\0]/.test(line) || Buffer.byteLength(line) > 510) throw new Error('無法送出此請求。')
@@ -564,7 +572,14 @@ export class IrcSession extends EventEmitter {
     this.send(`PRIVMSG ${view.room.channel} :!mp ${kind}`); this.lastQueryAt = Date.now()
     this.work = this.work.filter(job => !(job.view === view && job.kind === kind))
     view.pending = kind; view.error = null; view.refsHeader = false
-    if (kind === 'settings') { this.settingsEvidence.delete(view); this.clearFresh(view); view.collector = new SettingsCollector(view.room.id, this.generation); Object.assign(view.room, blankObservation(), { syncState: 'loading', phase: view.room.phase, match: view.room.match, duration: view.room.duration, timer: view.room.timer, startCountdown: view.room.startCountdown }); view.room.binding = 'unknown'; view.room.name = null; view.room.mode = null; view.room.players = null }
+    if (kind === 'settings') {
+      const room = view.room
+      const { phase, match, beatmap, mods, duration, timer, startCountdown, stage, pick } = room
+      const configuration = room.binding === 'mismatch' ? { beatmap: null, mods: null } : { beatmap, mods }
+      this.settingsEvidence.delete(view); this.clearFresh(view); view.collector = new SettingsCollector(room.id, this.generation)
+      Object.assign(room, blankObservation(), { syncState: 'loading', phase, match, ...configuration, duration, timer, startCountdown, stage, pick })
+      room.binding = 'unknown'; room.name = null; room.mode = null; room.players = null
+    }
     else { view.room.referee = 'unknown'; this.refereeRequested.add(view) }
     this.note(view, `!mp ${kind}`, 'self', this.username)
     this.timeout(view, '尚未收到完整回覆；請稍後重新查詢，不代表沒有權限。'); this.publish()
@@ -621,7 +636,7 @@ export class IrcSession extends EventEmitter {
     if (this.selected !== view.room.id || !hasWebsiteRefereeAccess(view.room)) throw new Error('請先選取並核對比賽房間。')
   }
   private mpFingerprint(room: Room) {
-    const { timer: _timer, startCountdown, ...rest } = room
+    const { timer: _timer, stage: _stage, pick: _pick, startCountdown, ...rest } = room
     return JSON.stringify({ ...rest, startCountdown: startCountdown?.status ?? null })
   }
   previewLobby(input: unknown): LobbyPreview { return this.previewLobbyIntent(input, 'manual') }
@@ -759,7 +774,11 @@ export class IrcSession extends EventEmitter {
     return { token, channel: view.room.channel, commands: profileCommands(profile), freemod: profile.freemod, expiresAt: new Date(Date.now() + 10000).toISOString() }
   }
   private profileIdle(view: RoomView) {
-    if (view.room.phase === 'playing' || view.room.slots.some(slot => /^playing$/i.test(slot.status)) || view.room.startCountdown && ['active', 'unknown'].includes(view.room.startCountdown.status)) throw new Error('比賽進行中或開賽倒數待核對。')
+    if (this.isPlaying(view) || view.room.startCountdown && ['active', 'unknown'].includes(view.room.startCountdown.status)) throw new Error('比賽進行中或開賽倒數待核對。')
+  }
+  private isPlaying(view: RoomView) {
+    const { phase, slotsVerified, slots } = view.room
+    return phase === 'playing' || phase === 'unknown' && slotsVerified && this.settingsEvidence.has(view) && slots.some(slot => /^playing$/i.test(slot.status))
   }
   cancelProfile(input: unknown) {
     if (!input || typeof input !== 'object' || (input as { id?: unknown }).id !== this.mapPlan?.state.id) throw new Error('計畫已變更。')
@@ -812,7 +831,7 @@ export class IrcSession extends EventEmitter {
     const command = mpCommand((input as Record<string, unknown>).intent)
     this.mpReady(view, command)
     if (!/^!mp (?:abort|aborttimer|timer)(?: |$)/.test(command) && view.room.startCountdown && ['active', 'unknown'].includes(view.room.startCountdown.status)) throw new Error('開賽倒數中，請先取消倒數並核對房間。')
-    if (!/^!mp (?:abort|aborttimer|timer)(?: |$)/.test(command) && (view.room.phase === 'playing' || view.room.slots.some(slot => /^playing$/i.test(slot.status)))) throw new Error('比賽進行中，請先核對或中止比賽。')
+    if (!/^!mp (?:abort|aborttimer|timer)(?: |$)/.test(command) && this.isPlaying(view)) throw new Error('比賽進行中，請先核對或中止比賽。')
     if (command.startsWith('!mp start') && !view.room.slots.length) throw new Error('房內沒有玩家，不能開始比賽。')
     const token = randomUUID()
     this.mpPreview = { token, command, view, fingerprint: this.mpFingerprint(view.room), deadline: performance.now() + 10000 }
@@ -847,10 +866,11 @@ export class IrcSession extends EventEmitter {
   private relayMpReady(view: RoomView, command: string) {
     this.websiteRoomReady(view)
     if (/^!mp (?:map|mods|set|start|close)\b/.test(command)) this.profileIdle(view)
-    if (command.startsWith('!mp start')) {
-      this.checkStartProfile(view.room)
-      if (view.room.slotsVerified && !view.room.slots.length) throw new Error('房內沒有玩家，不能開始比賽。')
-    }
+    const { slotsVerified, slots, observedAt } = view.room
+    // Website Start has its own room binding. A desktop pool plan is scoped to
+    // the manual controls, and an old roster cannot prove the room is empty.
+    if (command.startsWith('!mp start ') && slotsVerified && !slots.length && observedAt &&
+        this.settingsEvidence.has(view) && Date.now() - Date.parse(observedAt) < 10000) throw new Error('房內沒有玩家，不能開始比賽。')
   }
   relaySend(input: RoomTarget & { text: string }, onDispatch?: () => void) {
     const view = this.target(input)
@@ -885,6 +905,7 @@ export class IrcSession extends EventEmitter {
     this.lastQueryAt = Date.now()
     onDispatch?.()
     this.send(`PRIVMSG ${view.room.channel} :${text}`)
+    this.observeOclrNotice(view.room, text)
     this.note(view, text, 'self', this.username, 'sent'); this.publish()
   }
   chat(input: unknown, onDispatch?: () => void) {
@@ -910,6 +931,7 @@ export class IrcSession extends EventEmitter {
     const command = isChatCommand(text)
     const message = this.note(view, text, 'self', this.username, command ? 'unconfirmed' : 'sent', !command)
     if (command) this.trackCommandReply(view, message)
+    else if (view.room.kind === 'match' && view.room.referee === 'listed') this.observeOclrNotice(view.room, text)
     view.error = null; this.publish()
   }
   async chatBatch(input: unknown): Promise<{ok: boolean; error?: string; remainingText?: string}> {
@@ -1025,13 +1047,19 @@ export class IrcSession extends EventEmitter {
     const countdown = bot && room.kind === 'match' && room.joined ? countdownEvent(body) : null
     if (countdown) {
       if (countdown.kind === 'start' && room.startCountdown?.status !== countdown.value.status) this.mpPreview = null
-      room[countdown.kind === 'timer' ? 'timer' : 'startCountdown'] = countdown.value
+      if (countdown.kind === 'start') {
+        room.startCountdown = countdown.value
+        if (countdown.value.status === 'active' && (room.timer?.status === 'cancelled' || room.timer?.status === 'finished')) room.timer = null
+      } else if (countdown.value.status === 'active' || room.timer) room.timer = countdown.value
       this.publish(); return
     }
     const started = bot && /^The match has started[!.]?$/.test(body)
     const ended = bot && /^(?:The match has finished|Aborted the match)[!.]?$/.test(body)
     if (room.kind === 'match' && room.joined && (started || ended)) {
-      if (started && room.phase !== 'playing') room.match = { startedAt: new Date().toISOString(), beatmap: structuredClone(room.beatmap), mods: structuredClone(room.mods) }
+      if (started && room.phase !== 'playing') {
+        room.match = { startedAt: new Date().toISOString(), beatmap: structuredClone(room.beatmap), mods: structuredClone(room.mods), pick: structuredClone(room.pick) }
+        if (room.timer?.status === 'cancelled' || room.timer?.status === 'finished') room.timer = null
+      }
       room.startCountdown = null
       room.phase = started ? 'playing' : 'idle'
       if (ended) room.match = null
@@ -1040,8 +1068,20 @@ export class IrcSession extends EventEmitter {
       this.settingsEvidence.delete(view); room.syncState = 'stale'
       this.publish(); return
     }
-    const change = bot && room.kind === 'match' && room.joined ? slotChange(body) : null
-    const roomChanged = bot && /^(?:Beatmap changed|Changed (?:beatmap|match|team|win)|.+ (?:joined in slot|left the game|changed to))/.test(body)
+    const observeConfiguration = bot && room.kind === 'match' && room.joined
+    const change = observeConfiguration ? slotChange(body) : null
+    const membershipChanged = observeConfiguration && /^.+ (?:joined in slot|left the game)\b/.test(body)
+    const changingBeatmap = observeConfiguration && /^(?:Beatmap changed|Changed beatmap)/i.test(body)
+    const beatmap = changingBeatmap ? confirmedBeatmap(body) : null
+    const mods = observeConfiguration ? confirmedRoomMods(body) : null
+    const roomChanged = bot && (membershipChanged || changingBeatmap || Boolean(mods) || /^(?:Changed (?:match|team|win)|.+ changed to)/.test(body))
+    if (membershipChanged) room.slotsVerified = false
+    if (changingBeatmap) {
+      if (room.beatmap?.id !== beatmap?.id) { room.duration = null; room.mods = null }
+      room.beatmap = beatmap ? { id: beatmap.id, title: redact(beatmap.title) } : null
+      this.loadDuration(view)
+    }
+    if (mods) room.mods = mods.mods && (mods.freemod ? [...mods.mods, 'FreeMod'] : mods.mods)
     if (bot && room.joined && room.kind === 'match') this.observeMapPlan(view, body, roomChanged || Boolean(change))
     if (room.startCountdown?.status === 'active' && (change || view.pending !== 'settings' && (roomChanged || bot && /^Active mods:/.test(body)))) {
       room.startCountdown = { ...room.startCountdown, status: 'unknown', deadline: null }; this.mpPreview = null
@@ -1076,9 +1116,7 @@ export class IrcSession extends EventEmitter {
     if (bot && !observing && !readingRefs && !refereeAdded && room.syncState !== 'unknown') room.syncState = 'stale'
     if (!observing && (roomChanged || bot && !readingRefs && /^Active mods:/.test(body))) {
       room.syncState = 'stale'
-      if (body.startsWith('The match has started')) room.phase = 'playing'
-      else if (/^(?:The match has finished|Aborted the match)/.test(body)) room.phase = 'idle'
-      else if (/^(?:Beatmap changed|Changed beatmap)/.test(body)) { room.phase = 'unknown'; room.match = null }
+      if (changingBeatmap && room.phase !== 'playing') room.phase = 'unknown'
     }
     this.publish()
   }

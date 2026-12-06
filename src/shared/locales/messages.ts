@@ -1489,6 +1489,38 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
     "zh-Hans": "比赛房间名称",
     "en": "Match room name"
   },
+  "禁圖": {
+    "zh-Hans": "禁图",
+    "en": "Ban"
+  },
+  "選圖": {
+    "zh-Hans": "选图",
+    "en": "Pick"
+  },
+  "決勝圖": {
+    "zh-Hans": "决胜图",
+    "en": "Tiebreaker"
+  },
+  "已撤回": {
+    "zh-Hans": "已撤回",
+    "en": "Withdrawn"
+  },
+  "下一步": {
+    "zh-Hans": "下一步",
+    "en": "Next"
+  },
+  "系列賽已完成": {
+    "zh-Hans": "系列赛已完成",
+    "en": "Series complete"
+  },
+  "沒有下一步": {
+    "zh-Hans": "没有下一步",
+    "en": "No next step"
+  },
+  "等待裁判裁定": {
+    "zh-Hans": "等待裁判裁定",
+    "en": "Awaiting referee ruling"
+  },
   "比賽未進行": {
     "zh-Hans": "比赛未进行",
     "en": "Match not in progress"

@@ -4,6 +4,7 @@ import net from 'node:net'
 import { IrcSession } from '../src/main/irc.ts'
 import { Lines } from '../src/main/protocol.ts'
 import { mpCommand } from '../src/shared/mp-command.ts'
+import { remainingMatchSeconds } from '../src/shared/match-time.ts'
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function until(fn: () => boolean) { for (let i = 0; i < 200; i++) { if (fn()) return; await delay(10) }; throw new Error('Timed out') }
 async function fixture(empty: boolean | 'no-mods' = false, durationLookup: (id: number) => Promise<number | null> = async () => null, settingsLines = (lines: string[]) => lines) {
@@ -206,6 +207,74 @@ test('a relayed map reply permits the following Mods command without reading set
     f.session.relaySend({ ...f.target(), text: mods })
     await until(() => f.sent.includes(`PRIVMSG #mp_9 :${mods}`))
     assert.equal(f.sent.some(line => line.endsWith(':!mp settings')), false)
+  } finally { await f.close() }
+})
+
+test('the match card uses scoped Bancho replies and correlates BP and score notices without settings', async () => {
+  const beatmapId = 3346896
+  const f = await fixture(false, async id => id === beatmapId ? 180000 : null)
+  try {
+    const target = f.target()
+    const notice = '[OCLR BP #16] PICK DT4 | 紅隊 | https://osu.ppy.sh/b/3346896'
+    const changedMap = 'Changed beatmap to https://osu.ppy.sh/b/3346896 Synthetic Artist - DT Map'
+    const changedMods = 'Enabled NoFail, DoubleTime, disabled FreeMod'
+    const room = () => f.session.state.room!
+    const bot = (...lines: string[]) => f.peer().write(lines.map(text => `:BanchoBot PRIVMSG #mp_9 :${text}\n`).join(''))
+    f.peer().write(`:Player PRIVMSG #mp_9 :${notice}\n:Player PRIVMSG #mp_9 :${changedMap}\n:BanchoBot PRIVMSG #mp_10 :${changedMods}\n`)
+    await until(() => f.session.state.messages.some(message => message.text === changedMap))
+    assert.equal(room().stage, null)
+    assert.equal(room().beatmap, null)
+    assert.equal(room().mods, null)
+
+    await until(() => f.session.relayNoticeReady(target))
+    f.session.relayNotice({ ...target, text: notice })
+    assert.deepEqual(room().pick, { beatmapId, slot: 'DT4' })
+    assert.equal(room().stage?.kind, 'bp')
+    assert.equal(room().mods, null)
+    assert.equal(room().beatmap, null)
+
+    const map = `!mp map ${beatmapId} 0`
+    await until(() => f.session.relayReady(target, map))
+    f.session.relaySend({ ...target, text: map })
+    assert.equal(room().beatmap, null)
+    bot(changedMap)
+    await until(() => room().duration?.beatmapId === beatmapId)
+    assert.deepEqual(room().beatmap, { id: beatmapId, title: 'Synthetic Artist - DT Map' })
+
+    const mods = '!mp mods NF DT'
+    await until(() => f.session.relayReady(target, mods))
+    f.session.relaySend({ ...target, text: mods })
+    assert.equal(room().mods, null)
+    bot(changedMods, 'Countdown ends in 30 seconds')
+    await until(() => room().timer?.status === 'active')
+    assert.deepEqual(room().mods, ['NF', 'DT'])
+
+    const start = '!mp start 10'
+    await until(() => f.session.relayReady(target, start))
+    f.session.relaySend({ ...target, text: start })
+    bot('Countdown aborted', 'Match starts in 10 seconds', 'Queued the match to start in 10 seconds')
+    await until(() => room().startCountdown?.status === 'active')
+    assert.equal(room().timer, null)
+    assert.equal(room().match, null)
+    bot('The match has started!')
+    await until(() => room().phase === 'playing')
+    assert.deepEqual(room().match?.pick, { beatmapId, slot: 'DT4' })
+    assert.equal(remainingMatchSeconds(room().duration!.milliseconds, 0, room().match?.mods), 120)
+    assert.equal(room().startCountdown, null)
+    assert.equal(room().binding, 'unknown')
+    assert.throws(() => f.session.previewMp({ ...target, intent: { kind: 'abort' } }))
+
+    bot('Enabled HardRock, disabled FreeMod', 'The match has finished!')
+    await until(() => room().phase === 'idle')
+    assert.deepEqual(room().mods, ['HR'])
+    const score = '[OCLR SCORE #17] DT4 | 紅隊 1 - 0 藍隊 | Next: BAN BLUE 藍隊'
+    f.session.relayNotice({ ...target, text: score })
+    assert.deepEqual(room().stage, { kind: 'next', action: 'BAN', team: '藍隊' })
+    assert.equal(f.sent.some(line => line.endsWith(':!mp settings')), false)
+
+    f.session.suspend()
+    assert.equal(room().pick, null)
+    assert.equal(room().stage, null)
   } finally { await f.close() }
 })
 
@@ -434,6 +503,36 @@ test('website relay does not require existing Mods to replace them or prepare a 
     assert.equal(f.sent.filter(line => line === 'PRIVMSG #mp_9 :!mp mods HD').length, 1)
     assert.equal(f.session.state.room!.mods, null)
   } finally { await f.close() }
+})
+
+test('website start can dispatch after a verified empty roster changes or an observed match finishes', async () => {
+  for (const empty of [true, false]) {
+    const f = await fixture(empty, undefined, lines => lines.map(line => line.replace('Slot 1 Ready', 'Slot 1 Playing')))
+    try {
+      await f.refresh()
+      const target = f.target()
+      const text = '!mp start 10'
+      const wire = `PRIVMSG #mp_9 :${text}`
+      const settings = f.sent.filter(line => line.endsWith(':!mp settings')).length
+      assert.equal(f.session.relayReady(target, text), false)
+      if (empty) {
+        f.peer().write(':BanchoBot PRIVMSG #mp_9 :Synthetic joined in slot 1\n')
+      } else {
+        f.peer().write(':BanchoBot PRIVMSG #mp_9 :The match has started!\n:BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/456 Synthetic\n')
+        await until(() => f.session.state.room?.beatmap?.id === 456)
+        assert.equal(f.session.relayReady(target, text), false)
+        f.peer().write(':BanchoBot PRIVMSG #mp_9 :The match has finished!\n:BanchoBot PRIVMSG #mp_9 :Changed beatmap to https://osu.ppy.sh/b/789 Synthetic\n')
+        await until(() => f.session.state.room?.beatmap?.id === 789)
+      }
+      await until(() => f.session.relayReady(target, text))
+      f.session.relaySend({ ...target, text })
+      await until(() => f.sent.includes(wire))
+      f.peer().write(':BanchoBot PRIVMSG #mp_9 :Queued the match to start in 10 seconds\n')
+      await until(() => f.session.state.messages.some(message => message.text === text && message.delivery === 'observed'))
+      assert.equal(f.sent.filter(line => line === wire).length, 1)
+      assert.equal(f.sent.filter(line => line.endsWith(':!mp settings')).length, settings)
+    } finally { await f.close() }
+  }
 })
 
 test('Main rejects conflicting website Mods before operation tracking or wire writes', async () => {

@@ -18,6 +18,20 @@ export function relayCommand(value: unknown): string {
   throw new Error('此網站指令不在允許清單。')
 }
 
+export function confirmedBeatmap(reply: string) {
+  const modern = /^Changed beatmap to (https?:\/\/[^\s]+)(?:\s+(.*))?$/i.exec(reply)
+  const legacy = /^Beatmap changed to:\s+(.+)$/i.exec(reply)?.[1]
+  const link = legacy && /https?:\/\/[^\s()[\]<>]+/i.exec(legacy)
+  // Only the first link can identify the map. The title may contain other URLs.
+  const url = modern?.[1] ?? (link ? link[0] : null)
+  const id = url && /^https:\/\/osu\.ppy\.sh\/(?:b|beatmaps)\/([1-9]\d{0,9})$/.exec(url)?.[1]
+  if (!id) return null
+  const legacyTitle = legacy && link
+    ? legacy.slice(0, link.index).replace(/[(\[]\s*$/, '').trim() || legacy.slice(link.index + link[0].length).replace(/^[)\]]/, '').trim()
+    : ''
+  return { id: Number(id), title: modern?.[2]?.trim() || legacyTitle || `#${id}` }
+}
+
 /** A wire write is not acceptance. Only a subsequent scoped BanchoBot reply can confirm. */
 export function relayReply(command: string, text: string): 'confirmed' | 'failed' | null {
   if (/^(?:You (?:are not|must be)|Invalid |Failed to |User not found|No user found|Beatmap not found|The beatmap could not be found)/i.test(text)) return 'failed'
@@ -28,15 +42,7 @@ export function relayReply(command: string, text: string): 'confirmed' | 'failed
   const added = /^Added (.+) to the match referees\.?$/.exec(text)
   if (samePlayer(addref?.[1], added?.[1])) return 'confirmed'
   const map = /^!mp map ([1-9]\d{0,9})(?: [0-3])?$/.exec(command)
-  if (map) {
-    const modern = /^Changed beatmap to (https?:\/\/[^\s]+)(?:\s|$)/i.exec(text)
-    const legacy = /^Beatmap changed to:\s+(.+)$/i.exec(text)
-    // Only the actual first link identifies the map. A later URL in its title
-    // must not confirm a different requested ID or a lookalike URL suffix.
-    const url = modern?.[1] ?? legacy?.[1].match(/https?:\/\/[^\s()[\]<>]+/i)?.[0]
-    const observed = url && /^https:\/\/osu\.ppy\.sh\/(?:b|beatmaps)\/([1-9]\d*)$/.exec(url)
-    if (observed?.[1] === map[1]) return 'confirmed'
-  }
+  if (map && confirmedBeatmap(text)?.id === Number(map[1])) return 'confirmed'
   if (command === '!mp close' && /^Closed the match[.!]?$/i.test(text)) return 'confirmed'
   if (command === '!mp abort' && /^Aborted the match[.!]?$/i.test(text)) return 'confirmed'
   if (command === '!mp aborttimer' && /^(?:Countdown aborted|Aborted the match start timer)\.?$/i.test(text)) return 'confirmed'
@@ -64,25 +70,34 @@ export function confirmsCommandReply(command: string, reply: string): boolean {
   return samePlayer(invite?.[1], invited?.[1])
 }
 
+const modAliases: Record<string, string | undefined> = { NOFAIL: 'NF', EASY: 'EZ', HIDDEN: 'HD', HARDROCK: 'HR', DOUBLETIME: 'DT', HALFTIME: 'HT', NIGHTCORE: 'NC', FLASHLIGHT: 'FL', FADEIN: 'FI', SUDDENDEATH: 'SD', PERFECT: 'PF', SPUNOUT: 'SO', MIRROR: 'MR' }
+function normalizeRoomMod(value: string) {
+  const name = value.replace(/[ -]/g, '').toUpperCase()
+  return modAliases[name] ?? (/^(?:NF|EZ|HD|HR|DT|HT|NC|FL|FI|SD|PF|SO|MR|[1-9]K)$/.test(name) ? name : null)
+}
+
+export function confirmedRoomMods(reply: string) {
+  const observed = /^(?:Enabled (.+)|Disabled all mods), (enabled|disabled) FreeMod\.?$/i.exec(reply)
+  if (!observed) return null
+  const mods = observed[1] ? observed[1].split(/,\s*/).map(normalizeRoomMod) : []
+  const known = mods.every((mod): mod is string => mod !== null) && new Set(mods).size === mods.length
+  return { mods: known ? mods : null, freemod: observed[2].toLowerCase() === 'enabled' }
+}
+
 export function confirmsMods(command: string, reply: string): boolean {
-  const requested = /^!mp mods (.+)$/.exec(command);
-  const observed = /^(?:Enabled (.+)|Disabled all mods), (enabled|disabled) FreeMod\.?$/i.exec(reply);
-  if (!requested || !observed) return false;
-  const aliases: Record<string, string | undefined> = {NOFAIL: "NF", EASY: "EZ", HIDDEN: "HD", HARDROCK: "HR", DOUBLETIME: "DT", HALFTIME: "HT", NIGHTCORE: "NC", FLASHLIGHT: "FL", FADEIN: "FI", SUDDENDEATH: "SD", PERFECT: "PF", SPUNOUT: "SO", MIRROR: "MR"};
-  const normalize = (value: string) => {
-    const name = value.replace(/[ -]/g, "").toUpperCase();
-    return aliases[name] ?? (/^(?:NF|EZ|HD|HR|DT|HT|NC|FL|FI|SD|PF|SO|MR|[1-9]K)$/.test(name) ? name : null);
-  };
-  const words = requested[1].toUpperCase().split(" ");
-  const freemod = words.includes("FREEMOD");
-  if (freemod !== (observed[2].toLowerCase() === "enabled")) return false;
-  const desired = words.filter(m => !["NONE", "FREEMOD"].includes(m)).map(normalize);
-  const actual = observed[1] ? observed[1].split(/,\s*/).map(normalize) : [];
-  if (desired.includes(null) || actual.includes(null) || new Set(actual).size !== actual.length) return false;
-  const matches = (expected: (string | null)[]) => expected.sort().join(",") === actual.sort().join(",");
+  const requested = /^!mp mods (.+)$/.exec(command)
+  const observed = confirmedRoomMods(reply)
+  if (!requested || !observed?.mods) return false
+  const words = requested[1].toUpperCase().split(' ')
+  const freemod = words.includes('FREEMOD')
+  if (freemod !== observed.freemod) return false
+  const desired = words.filter(m => !['NONE', 'FREEMOD'].includes(m)).map(normalizeRoomMod)
+  if (desired.includes(null)) return false
+  const actual = observed.mods.sort().join(',')
+  const matches = (expected: (string | null)[]) => expected.sort().join(',') === actual
   // Bancho can omit NF from the global room Mods when FreeMod is enabled.
   // This acknowledges the room setting only; individual NF remains unverified.
-  return matches(desired) || freemod && desired.includes("NF") && matches(desired.filter(mod => mod !== "NF"));
+  return matches(desired) || freemod && desired.includes('NF') && matches(desired.filter(mod => mod !== 'NF'))
 }
 
 /** Match every requested setting; occupied player count never proves room capacity. */
