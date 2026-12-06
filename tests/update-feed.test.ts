@@ -65,8 +65,6 @@ test('Windows discards altered cached installers and retries download before exp
   } })
   try {
     await updates.check()
-    assert.equal(updates.state.status, 'available')
-    await updates.download()
     assert.equal(updates.state.status, 'error')
     assert.equal(updates.state.retryDownload, true)
     assert.equal(existsSync(installer), false)
@@ -87,6 +85,67 @@ test('Windows discards altered cached installers and retries download before exp
     await updates.install()
     assert.equal(installations, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('scheduled Windows checks download a verified update once and wait for an explicit restart', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const dir = mkdtempSync(join(tmpdir(), 'oclr-synthetic-auto-update-'))
+  const installer = join(dir, 'synthetic-setup.exe')
+  const contents = Buffer.from('synthetic installer')
+  writeFileSync(installer, contents)
+  let checks = 0, downloads = 0, installations = 0
+  let complete!: () => void
+  const ready = new Promise<void>(resolve => { complete = resolve })
+  const updates = new AppUpdates(() => assert.fail('Unexpected update request'), () => ({ mode: 'direct' }), '0.9.13', state => {
+    if (state.status === 'ready') complete()
+  })
+  Object.assign(updates, { windows: {
+    async checkForUpdates() {
+      checks++
+      return { isUpdateAvailable: true, updateInfo: { version: '0.9.14', files: [{ url: '', size: contents.length, sha512: createHash('sha512').update(contents).digest('base64') }] } }
+    },
+    netSession: { async setProxy() {}, async closeAllConnections() {} },
+    async downloadUpdate() { downloads++; return [installer] },
+    quitAndInstall() { installations++ }
+  } })
+  try {
+    updates['scheduleWindowsCheck'](15000)
+    t.mock.timers.tick(15000)
+    await updates.check()
+    await ready
+    assert.equal(updates.state.version, '0.9.14')
+    assert.equal(checks, 1)
+    assert.equal(downloads, 1)
+    assert.equal(installations, 0)
+  } finally { updates.stop(); rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('quitting cancels a Windows background download without making it ready or installing', async () => {
+  let downloadStarted!: () => void, cancelDownload!: () => void
+  const waiting = new Promise<void>(resolve => { downloadStarted = resolve })
+  const states: string[] = []
+  const updates = new AppUpdates(() => assert.fail('Unexpected update request'), () => ({ mode: 'direct' }), '0.9.13', state => states.push(state.status))
+  const cancellationToken = { cancel() { cancelDownload() } }
+  Object.assign(updates, { windows: {
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, cancellationToken, updateInfo: { version: '0.9.14', files: [{ url: '', size: 4, sha512: '' }] } }
+    },
+    netSession: { async setProxy() {}, async closeAllConnections() {} },
+    downloadUpdate(token: unknown) {
+      assert.equal(token, cancellationToken)
+      return new Promise((_resolve, reject) => {
+        cancelDownload = () => reject(new Error('Cancelled'))
+        downloadStarted()
+      })
+    },
+    quitAndInstall() { assert.fail('An update must not install when the app quits') }
+  } })
+  const check = updates.check()
+  await waiting
+  updates.stop()
+  await check
+  await updates.install()
+  assert.deepEqual(states, ['checking', 'downloading'])
 })
 
 test('stable release metadata authenticates both the Windows installer identity and the Sparkle archive', async () => {

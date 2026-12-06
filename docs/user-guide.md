@@ -14,7 +14,7 @@
 
 Windows 安裝程式會在目前使用者的桌面建立 **OCLR IRC** 捷徑。
 
-在「設定 → 關於」可檢查更新。Windows 安裝版可下載更新，完成後按「重新啟動並安裝」。macOS 由 Sparkle 處理安裝，Linux 和 Windows ZIP 版可透過同一頁的 GitHub 連結手動更新。各版變更見[版本說明](releases/)。
+在「設定 → 關於」可檢查更新。Windows 安裝版會自動檢查並在背景下載，完成後側欄會顯示「更新已就緒」。按該入口開啟「關於」，再選「重新啟動並安裝」。macOS 由 Sparkle 處理安裝，Linux 和 Windows ZIP 版可透過同一頁的 GitHub 連結手動更新。各版變更見[版本說明](releases/)。
 
 需要測試特定提交時，登入 GitHub 後從 [Desktop test builds](https://github.com/OCLR-dev/OCLR-IRC/actions/workflows/test-builds.yml) 下載產物，保留期為 30 天。一般 macOS 測試包未經 Apple 公證，簽章狀態請看該次建置資訊。
 

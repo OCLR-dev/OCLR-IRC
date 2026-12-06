@@ -13,11 +13,18 @@ const savedProxy = { mode: 'socks5', host: '127.0.0.1', port: 1080 }
 app.getPreferredSystemLanguages = () => osLanguages
 const restart = process.argv.includes('--restart-check')
 const handlers = new Map(), opened = [], sent = [], errors = []
+let updateSnapshot
 const notifications = []
 Notification.isSupported = () => true
 Notification.prototype.show = function () { notifications.push(this.title) }
 const handle = ipcMain.handle.bind(ipcMain)
-ipcMain.handle = (name, fn) => { handlers.set(name, fn); handle(name, fn) }
+ipcMain.handle = (name, fn) => {
+  handlers.set(name, fn)
+  handle(name, name === 'app:updates' ? async event => {
+    const current = await fn(event)
+    return updateSnapshot ?? current
+  } : fn)
+}
 shell.openExternal = async url => { opened.push(url) }
 app.on('web-contents-created', (_event, contents) => {
   contents.on('console-message', event => { if (event.level === 'error') errors.push(event.message) })
@@ -206,6 +213,17 @@ async function main() {
     await pressUpdateButton('GitHub downloads')
     await until(() => opened.length === 2)
     assert.equal(opened[1], 'https://github.com/OCLR-dev/OCLR-IRC/releases/latest')
+    await js('document.querySelector("[data-page=workbench]").click()')
+    updateSnapshot = { mode: 'windows', status: 'ready', version: '99.0.0', progress: null }
+    window.webContents.send('app:updates-state', updateSnapshot)
+    await until(() => js('document.querySelector(".sidebar-settings button").getAttribute("aria-label") === "Update ready"'))
+    assert.equal(await js('document.querySelector(".sidebar-settings .tiny-dot").getBoundingClientRect().width > 0'), true)
+    await js('document.querySelector(".sidebar-settings button").click()')
+    await until(() => js('document.querySelector("[role=tab][aria-selected=true]")?.textContent === "About"'))
+    await until(() => js('document.querySelector("[aria-labelledby=app-updates-title]")?.textContent.includes("Restart and install")'))
+    assert.ok(await js('document.querySelector("[aria-labelledby=app-updates-title]").textContent.includes("99.0.0 has been downloaded")'))
+    updateSnapshot = undefined
+    window.webContents.send('app:updates-state', await js('window.oclr.updates.snapshot()'))
     assert.equal((await js('window.oclr.settings.openAboutLink("https://untrusted.invalid")')).ok, false)
     assert.equal((await js('window.oclr.settings.update({closeToBackground:"false",language:"en"})')).ok, false)
     assert.equal((await js('window.oclr.settings.snapshot()')).preferences.closeToBackground, false)
@@ -362,7 +380,7 @@ async function main() {
     })
   })
   app.on('will-quit', () => {
-    const report = { evidence: restart ? 'synthetic-settings-restart' : 'synthetic-settings-localization', passed: restart ? ['new application process restores locale, close behavior, chat display, notifications, send shortcut and proxy', 'close without background exits'] : ['HeroUI language selection for all four options', 'language changes without relogin or IRC commands', 'chat display settings and foreground/background notifications', 'send shortcut selection and query folding opt-out', 'proxy settings validation and save without IRC disconnect', 'chat, names, maps and draft remain literal', '900x640 settings, about and composer', 'no sidebar quit button', 'fixed About link allowlist', 'invalid IPC inputs and sender rejected', 'preferences survive renderer reload', 'close without background exits and cleans authentication'], limitation: 'Synthetic services and OS language. Physical tray/IME acceptance remains separate.' }
+    const report = { evidence: restart ? 'synthetic-settings-restart' : 'synthetic-settings-localization', passed: restart ? ['new application process restores locale, close behavior, chat display, notifications, send shortcut and proxy', 'close without background exits'] : ['HeroUI language selection for all four options', 'language changes without relogin or IRC commands', 'chat display settings and foreground/background notifications', 'send shortcut selection and query folding opt-out', 'proxy settings validation and save without IRC disconnect', 'chat, names, maps and draft remain literal', '900x640 settings, about and composer', 'Windows update shortcut is visible at 900x640 and opens About', 'no sidebar quit button', 'fixed About link allowlist', 'invalid IPC inputs and sender rejected', 'preferences survive renderer reload', 'close without background exits and cleans authentication'], limitation: 'Synthetic services, OS language and update state. Physical tray/IME and upgrading a released Windows build remain separate.' }
     fs.mkdirSync('artifacts', { recursive: true }); fs.writeFileSync(`artifacts/settings${restart ? '-restart' : ''}-smoke.json`, JSON.stringify(report, null, 2)); console.log(JSON.stringify(report))
   })
   window.close()

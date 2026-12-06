@@ -18,6 +18,7 @@ When BanchoBot sends a matching reply to a supported `!mp` command, the original
 
 ## Documentation
 
+- The Windows installed edition downloads updates in the background. **Update ready** opens the About page, where you can restart and install. [Install and update](docs/user-guide.en.md#install-and-update)
 - The [referee guide](docs/user-guide.en.md) covers installation, room controls, website integration, and chat history.
 - See the [development guide](docs/development.md) for local setup, tests, and packaging, or the [documentation index](docs/README.md) for feature and design notes. Both are in Traditional Chinese.
 

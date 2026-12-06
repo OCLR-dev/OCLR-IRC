@@ -13,6 +13,8 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
   "請使用 GitHub 下載頁的 Windows 安裝程式，即可在程式內更新。": {"zh-Hans": "请使用 GitHub 下载页面的 Windows 安装程序，即可在应用内更新。", "en": "Use the Windows installer from GitHub to enable in-app updates."},
   "正在下載更新（{{v0}}%）…": {"zh-Hans": "正在下载更新（{{v0}}%）…", "en": "Downloading update ({{v0}}%)…"},
   "版本 {{v0}} 已下載。": {"zh-Hans": "版本 {{v0}} 已下载。", "en": "Version {{v0}} has been downloaded."},
+  "更新已就緒": {"zh-Hans": "更新已就绪", "en": "Update ready"},
+  "新版會在背景下載，並在你選擇重新啟動後安裝。": {"zh-Hans": "新版本会在后台下载，并在你选择重启后安装。", "en": "Updates download in the background and install when you choose to restart."},
   "重新啟動並安裝": {"zh-Hans": "重新启动并安装", "en": "Restart and install"},
   "正在重新啟動並安裝…": {"zh-Hans": "正在重新启动并安装…", "en": "Restarting to install the update…"},
   "GitHub 下載頁": {"zh-Hans": "GitHub 下载页", "en": "GitHub downloads"},
