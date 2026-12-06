@@ -134,11 +134,11 @@ export class IrcSession extends EventEmitter {
   }
   private clearLoginTimer() { if (this.loginTimer) clearTimeout(this.loginTimer); this.loginTimer = null }
   private clearTimer(view: RoomView) { if (view.timer) clearTimeout(view.timer); view.timer = null }
-  private note(view: RoomView, text: string, kind: Message['kind'] = 'system', sender = '系統', delivery?: Message['delivery'], playerChat = false, queryReply?: Message['queryReply']) {
+  private note(view: RoomView, text: string, kind: Message['kind'] = 'system', sender = '系統', delivery?: Message['delivery'], playerChat = false, queryReply?: Message['queryReply'], source?: Message['source']) {
     view.totalMessages++
     // Adjacent replies share a row index, including when raw history trims the first reply.
     if (!queryReply || view.messages.at(-1)?.queryReply !== queryReply) view.totalMessageRows++
-    const message: Message = { id: ++this.nextMessage, rowIndex: view.totalMessageRows, time: new Date().toISOString(), kind, sender: redact(sender), text: redact(text), ...(delivery ? { delivery } : {}), ...(queryReply ? { queryReply } : {}) }
+    const message: Message = { id: ++this.nextMessage, rowIndex: view.totalMessageRows, time: new Date().toISOString(), kind, sender: redact(sender), text: redact(text), ...(delivery ? { delivery } : {}), ...(queryReply ? { queryReply } : {}), ...(source ? { source } : {}) }
     view.messages.push(message)
     this.emit('message', { roomId: view.room.id, roomEpoch: view.room.epoch, message: { ...message }, matchChat: playerChat && view.room.kind === 'match' && view.room.joined })
     if (view.messages.length > 1000) view.messages = view.messages.slice(-1000)
@@ -695,7 +695,7 @@ export class IrcSession extends EventEmitter {
     const id = this.operations.begin(source, preview.intent.kind, view.room.id, view.room.epoch, this.generation, masked)
     this.lastQueryAt = Date.now()
     this.invalidateAfterMpCommand(view, masked)
-    const message = this.note(view, masked, 'self', this.username, 'unconfirmed')
+    const message = this.note(view, masked, 'self', this.username, 'unconfirmed', false, undefined, source === 'oclr' ? 'auto' : 'manual')
     try {
       this.send(`PRIVMSG ${view.room.channel} :${command}`)
       this.trackCommandReply(view, message)
@@ -737,7 +737,7 @@ export class IrcSession extends EventEmitter {
         queries[index] = this.settingsEvidence.get(view)?.name.queryId
         this.lastQueryAt = Date.now(); this.clearFresh(view); view.room.syncState = 'stale'
         const command = definition.steps[index].command
-        const message = this.note(view, command, 'self', this.username, 'unconfirmed')
+        const message = this.note(view, command, 'self', this.username, 'unconfirmed', false, undefined, 'plan')
         this.send(`PRIVMSG ${view.room.channel} :${command}`)
         this.trackCommandReply(view, message)
         this.enqueue(view, 'settings')
@@ -817,7 +817,7 @@ export class IrcSession extends EventEmitter {
       },
       send: index => {
         this.lastQueryAt = Date.now(); this.clearFresh(view); view.room.syncState = 'stale'
-        const message = this.note(view, commands[index], 'self', this.username, 'unconfirmed')
+        const message = this.note(view, commands[index], 'self', this.username, 'unconfirmed', false, undefined, 'plan')
         this.send(`PRIVMSG ${view.room.channel} :${commands[index]}`)
         this.mapPlanReply = { view, message }
       },
@@ -855,7 +855,7 @@ export class IrcSession extends EventEmitter {
     const operationId = this.operations.begin('manual', preview.command.split(' ')[1], view.room.id, view.room.epoch, this.generation, preview.command)
     this.lastQueryAt = Date.now()
     this.invalidateAfterMpCommand(view, preview.command)
-    const message = this.note(view, preview.command, 'self', this.username, 'unconfirmed')
+    const message = this.note(view, preview.command, 'self', this.username, 'unconfirmed', false, undefined, 'manual')
     this.note(view, '房內操作已嘗試送出，結果未確認；請核對 BanchoBot 回覆，再讀取設定。不會自動重送。')
     try {
       this.send(`PRIVMSG ${view.room.channel} :${preview.command}`)
@@ -887,7 +887,7 @@ export class IrcSession extends EventEmitter {
     const operationId = this.operations.begin('oclr', text.split(' ')[1], view.room.id, view.room.epoch, this.generation, text)
     this.lastQueryAt = Date.now()
     this.invalidateAfterMpCommand(view, text)
-    const message = this.note(view, text, 'self', this.username, 'unconfirmed')
+    const message = this.note(view, text, 'self', this.username, 'unconfirmed', false, undefined, 'auto')
     onDispatch?.()
     try {
       this.send(`PRIVMSG ${view.room.channel} :${text}`)
@@ -913,7 +913,7 @@ export class IrcSession extends EventEmitter {
     onDispatch?.()
     this.send(`PRIVMSG ${view.room.channel} :${text}`)
     this.observeOclrNotice(view.room, text)
-    this.note(view, text, 'self', this.username, 'sent'); this.publish()
+    this.note(view, text, 'self', this.username, 'sent', false, undefined, 'auto'); this.publish()
   }
   chat(input: unknown, onDispatch?: () => void) {
     const view = this.target(input)

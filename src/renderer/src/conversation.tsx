@@ -1,4 +1,5 @@
 import { chatLines, chatBytes, MAX_CHAT_DRAFT } from '../../shared/chat'
+import { classifyChatMessage, COMMAND_LEGEND, commandSourceLabel, deriveCommandFlowStatus } from '../../shared/chat-command-highlight'
 import { tr, uiLocale } from './i18n'
 import { MESSAGE_TEMPLATES, messageTemplate } from '../../shared/referee-tools'
 import { WorkspaceSelect } from './controls'
@@ -8,6 +9,31 @@ import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import Linkify from 'linkify-react'
 import type { Message, Snapshot } from '../../shared/types'
 import { modifiedEnterLabel, type ChatSendShortcut, type ChatTimestamp } from '../../shared/preferences'
+export function CommandFlowBar({ state }: { state: Snapshot }) {
+  const [legendOpen, setLegendOpen] = useState(false)
+  const flow = deriveCommandFlowStatus(state)
+  useEffect(() => { setLegendOpen(false) }, [state.room?.epoch])
+  if (!flow) return null
+  const currentText = flow.currentStepCommand ?? tr(flow.currentStep)
+  const nextText = flow.nextStepCommand ? tr(flow.nextStep, { v0: flow.nextStepCommand }) : tr(flow.nextStep)
+  return <div className="command-flow-wrap">
+    <div className={`command-flow-bar command-flow-bar--${flow.intervention}`} data-intervention={flow.intervention} role="status" aria-label={tr("指令進度與介入提示")}>
+      <span className={`flow-intervention flow-intervention--${flow.intervention}`}>{tr(flow.interventionLabel)}</span>
+      <span className={`command-tag command-tag--${flow.currentCategory}`} title={currentText}>{currentText}</span>
+      <span className="flow-next" title={nextText}>{nextText}</span>
+      <button type="button" className="flow-legend-toggle" aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>{tr("指令圖例")}</button>
+    </div>
+    {legendOpen && <div className="command-legend-panel" role="region" aria-label={tr("指令顏色圖例")}>
+      <div className="command-legend-grid">
+        {COMMAND_LEGEND.map(item => <div key={item.category} className="command-legend-item">
+          <span className={`command-box command-box--command command-box--${item.category}`}>{item.sample}</span>
+          <span>{tr(item.label)}</span>
+        </div>)}
+      </div>
+      <p className="command-legend-note">{tr("粗左框為送出指令，淺底框為 BanchoBot 回執；紅框或提醒標籤表示需手動核對或介入。")}</p>
+    </div>}
+  </div>
+}
 export function MessageList({ state, timestamp, foldQueryReplies, onError }: { state: Snapshot; timestamp: ChatTimestamp; foldQueryReplies: boolean; onError: (message: string) => void }) {
   const list = useRef<VirtuosoHandle>(null)
   const [atBottom, setAtBottom] = useState(true)
@@ -45,16 +71,29 @@ export function MessageList({ state, timestamp, foldQueryReplies, onError }: { s
     else rows.push([message])
   }
   const renderTime = (message: Message) => timeFormat && <time dateTime={message.time}>{timeFormat.format(new Date(message.time))}</time>
-  const renderMessage = (message: Message) => <div className={`message-row ${message.kind}`} key={message.id}>
-    {renderTime(message)}
-    <span className="message-sender" title={message.kind === 'system' ? tr(message.sender) : message.sender}>{message.kind === 'system' ? tr(message.sender) : message.sender}</span>
-    <span className="message-text"><Linkify options={{ validate: { email: false, url: (value: string) => !/^(?!https?:)[a-z][a-z\d+.-]*:/i.test(value) }, attributes: { onClick: openLink, onAuxClick: (event: React.MouseEvent) => event.preventDefault() } }}>{message.kind === 'system' ? tr(message.text) : message.text}</Linkify>
-      {message.delivery === 'sent' && <span className="delivery-note">{tr("已送出")}</span>}
-      {message.delivery === 'unknown' && <span className="delivery-note">{tr("傳送結果待核對")}</span>}
-      {message.delivery === 'unconfirmed' && <span className="delivery-note">{tr("執行結果待核對")}</span>}
-      {message.delivery === 'observed' && <span className="delivery-note">{tr("執行結果已核對")}</span>}
-    </span>
-  </div>
+  const renderMessage = (message: Message) => {
+    const highlight = classifyChatMessage(message)
+    const sourceLabel = highlight ? commandSourceLabel(message.source) : null
+    const content = <Linkify options={{ validate: { email: false, url: (value: string) => !/^(?!https?:)[a-z][a-z\d+.-]*:/i.test(value) }, attributes: { onClick: openLink, onAuxClick: (event: React.MouseEvent) => event.preventDefault() } }}>{message.kind === 'system' ? tr(message.text) : message.text}</Linkify>
+    return <div className={`message-row ${message.kind}${highlight ? ` has-command-highlight command-row--${highlight.category}` : ''}`} key={message.id}>
+      {renderTime(message)}
+      <span className="message-sender" title={message.kind === 'system' ? tr(message.sender) : message.sender}>{message.kind === 'system' ? tr(message.sender) : message.sender}</span>
+      <span className={`message-text${highlight ? ' message-text--command' : ''}`}>
+        {highlight ? <>
+          <span className={`command-box command-box--${highlight.category} ${highlight.isBotReply ? 'command-box--reply' : 'command-box--command'}${highlight.attention ? ` command-box--${highlight.attention}` : ''}`} data-command-category={highlight.category}>{content}</span>
+          <span className="command-meta">
+            <span className={`command-tag command-tag--${highlight.category}`}>{tr(highlight.label)}</span>
+            {sourceLabel && <span className="command-source">{tr(sourceLabel)}</span>}
+            {highlight.attentionLabel && <span className={`command-attention command-attention--${highlight.attention}`}>{tr(highlight.attentionLabel)}</span>}
+          </span>
+        </> : content}
+        {message.delivery === 'sent' && <span className="delivery-note">{tr("已送出")}</span>}
+        {message.delivery === 'unknown' && <span className="delivery-note delivery-note--unknown">{tr("傳送結果待核對")}</span>}
+        {message.delivery === 'unconfirmed' && <span className="delivery-note delivery-note--unconfirmed">{tr("執行結果待核對")}</span>}
+        {message.delivery === 'observed' && <span className="delivery-note delivery-note--observed">{tr("執行結果已核對")}</span>}
+      </span>
+    </div>
+  }
   return <div className="message-area" data-timestamp={timestamp} role="region" aria-label={tr("IRC 訊息")}>
     <Virtuoso key={`${foldQueryReplies}-${lastFollowedSend}`} ref={list} className="message-list" data={rows}
       firstItemIndex={foldQueryReplies ? state.foldedMessageStartIndex : state.messageStartIndex}
