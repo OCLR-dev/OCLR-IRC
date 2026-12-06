@@ -6,7 +6,7 @@ export async function readMpRoomStatus(
   if (!Number.isSafeInteger(id) || id <= 0) return { status: 'unknown' }
   try {
     const response = await fetcher(
-      'https://osu.ppy.sh/community/matches/' + id + '?limit=1',
+      'https://osu.ppy.sh/community/matches/' + id + '?limit=20',
       {
         headers: { Accept: 'application/json' },
         redirect: 'error',
@@ -18,32 +18,27 @@ export async function readMpRoomStatus(
     const data = await response.json()
     if (data.match?.id !== id) return { status: 'unknown' }
     const end = data.match.end_time
-    const event = Array.isArray(data.events) ? data.events.at(-1) : undefined
-    const terminal =
-      event &&
-      Number.isSafeInteger(event.id) &&
-      event.id > 0 &&
-      event.id === data.latest_event_id &&
-      event.user_id === null &&
-      event.game == null &&
-      (['match-disbanded', 'match-abandoned'].includes(event.detail?.type) ||
-        (event.detail?.type === 'other' &&
-          /^(?:DISBAND|ABANDON|(?:The )?match (?:was )?(?:disbanded|abandoned)\.?)$/i.test(
-            event.detail.text ?? '',
-          )))
-    const timestamp = end ?? (terminal ? event.timestamp : null)
-    if (typeof timestamp === 'string') {
-      const at = Date.parse(timestamp)
-      if (
-        data.current_game_id === null &&
-        Number.isFinite(at) &&
-        at <= Date.now()
-      )
-        return { status: 'closed', at }
-      return { status: 'unknown' }
+    const endAt = Date.parse(typeof end === 'string' ? end : '')
+    if (data.current_game_id === null && Number.isFinite(endAt) && endAt <= Date.now()) {
+      return { status: 'closed', at: endAt }
+    }
+    // Departures and an unfinished game can remain in the history after disband.
+    if (Array.isArray(data.events)) {
+      for (const event of data.events.slice(-20).reverse()) {
+        if (!Number.isSafeInteger(event?.id) || event.id <= 0 ||
+            !Number.isSafeInteger(data.latest_event_id) || event.id > data.latest_event_id ||
+            (Number.isSafeInteger(data.first_event_id) && event.id < data.first_event_id) ||
+            event.game != null) continue
+        const type = event.detail?.type
+        const systemEnding = event.user_id === null && (type === 'match-abandoned' ||
+          (type === 'other' && typeof event.detail.text === 'string' &&
+            /^(?:DISBAND|ABANDON|(?:The )?match (?:was )?(?:disbanded|abandoned)[.!]?)$/i.test(event.detail.text.trim())))
+        if (type !== 'match-disbanded' && !systemEnding) continue
+        const at = Date.parse(typeof event.timestamp === 'string' ? event.timestamp : '')
+        return Number.isFinite(at) && at <= Date.now() ? { status: 'closed', at } : { status: 'unknown' }
+      }
     }
     if (
-      !terminal &&
       end === null &&
       (data.current_game_id === null ||
         (Number.isSafeInteger(data.current_game_id) &&

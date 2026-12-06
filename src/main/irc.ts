@@ -80,6 +80,8 @@ export class IrcSession extends EventEmitter {
   private creation: RoomCreation = { status: 'unreviewed', requestId: '', roomId: null, message: null }
   private creationStore: CreationStore | null = null
   private previousCreationId: string | null = null
+  private disbandedRoomId: number | null = null
+  private disbandedViews = new WeakSet<RoomView>()
   private creationName: string | null = null
   private creationSource: 'manual' | 'oclr' = 'manual'
   private mpPreview: { token: string; command: string; view: RoomView; fingerprint: string; deadline: number } | null = null
@@ -188,6 +190,10 @@ export class IrcSession extends EventEmitter {
     this.socket.write(line + '\r\n')
   }
   get sessionGeneration() { return this.generation }
+  wasRoomDisbanded(id: number) {
+    const view = this.views.get(id)
+    return (this.disbandedRoomId === id && this.creation.roomId === id) || !!view && this.disbandedViews.has(view)
+  }
   /** Main-only access for opt-in encrypted persistence; never exposed over IPC. */
   get authenticatedCredentials() { return this.connection === 'online' && this.auth ? { ...this.auth } : null }
   private disconnect() {
@@ -419,6 +425,7 @@ export class IrcSession extends EventEmitter {
   setCreationStore(store: CreationStore) { this.creationStore = store }
   private prepareCreation() {
     this.creationName = null
+    this.disbandedRoomId = null
     try {
       if (!this.creationStore) throw new Error('No recovery store')
       const record = this.creationStore.latest(this.username)
@@ -1040,6 +1047,12 @@ export class IrcSession extends EventEmitter {
     if (bot && room.joined && room.kind === 'match') {
       this.observeCommandReply(view, body)
       this.operations.observe(room.id, room.epoch, this.generation, body)
+      if (/^The match was disbanded[.!]?$/i.test(body)) {
+        this.disbandedViews.add(view)
+        if (room.id === this.creation.roomId) this.disbandedRoomId = room.id
+        this.unavailable(view, 'BanchoBot 已確認房間關閉。')
+        return
+      }
       if (/^All players are ready[!.]?$/.test(body)) this.emit('room-notification', 'ready', room.channel)
       if (body === 'Good luck, have fun!') this.emit('room-notification', 'started', room.channel)
       if (/^The match has finished[!.]?$/.test(body)) this.emit('room-notification', 'finished', room.channel)

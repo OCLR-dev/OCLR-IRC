@@ -893,6 +893,10 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
     "zh-Hans": "已离开或被移出房间，请确认房间后重新加入。",
     "en": "You left or were removed. Check the room and join again."
   },
+  "BanchoBot 已確認房間關閉。": {
+    "zh-Hans": "BanchoBot 已确认房间关闭。",
+    "en": "BanchoBot confirmed the room has closed."
+  },
   "帳號連線": {
     "zh-Hans": "帐号连接",
     "en": "Account connection"

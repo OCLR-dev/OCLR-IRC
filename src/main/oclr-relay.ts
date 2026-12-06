@@ -16,11 +16,12 @@ const replySchema = envelope(z.object({
   connectionId: uuid,
   receiptReasons: z.boolean().optional(),
   creationReasons: z.boolean().optional(),
+  forceMake: z.boolean().optional(),
   bpSync: z.boolean().optional(),
   scoreNotices: z.boolean().optional(),
   namedScoreNotices: z.boolean().optional(),
   sequence: z.number().int().nonnegative(),
-  command: z.object({ id: uuid, text: z.string().max(300), target: z.string().regex(/^(?:#mp_[1-9]\d*|BanchoBot)$/) }).nullable(),
+  command: z.object({ id: uuid, text: z.string().max(300), target: z.string().regex(/^(?:#mp_[1-9]\d*|BanchoBot)$/), forceFromCommandId: uuid.optional() }).nullable(),
 }))
 type FailureReason = CreationFailure | 'pending_operation' | 'room_checks' | 'bancho_rejected' | 'reply_timeout' | 'invalid_command' | 'target_changed' | 'local_rejected'
 type Receipt = { proof?: NonNullable<ReturnType<typeof projectedMessage>>; commandId: string; status: 'sent' | 'notified' | 'confirmed' | 'failed' | 'unknown'; reason?: FailureReason; evidence?: {sender: string; target: string; text: string} }
@@ -39,13 +40,14 @@ export class OclrRelay {
   private identity = new AccountPairing()
   private binding: {
     subjectId: number; fixtureId: string; connectionId: string; roomId: number; roomEpoch: number;
-    username: string; sequence: number; receiptReasons: boolean; creationReasons: boolean; bpSync: boolean;
+    username: string; sequence: number; receiptReasons: boolean; creationReasons: boolean; forceMake: boolean; bpSync: boolean;
     scoreNotices: boolean; namedScoreNotices: boolean;
   } | null = null
   private receipts: Receipt[] = []
   private consumed = new Set<string>()
   private pending: {id: string; text: string; after: number; deadline: number} | null = null
   private creation: { id: string; requestId: string; generation: number; roomId: number | null } | null = null
+  private forceMakeOffer: { commandId: string; text: string; roomId: number; requestId: string } | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private generation = 0
   private starting = false
@@ -94,7 +96,8 @@ export class OclrRelay {
   private sameRoom(state: Snapshot) { const b = this.binding; return !!b && (b.roomId === 0 ? state.connection === 'online' && normalize(state.username) === b.username : state.room?.joined === true && state.room.kind === 'match' && state.room.id === b.roomId && state.room.epoch === b.roomEpoch && normalize(state.username) === b.username) }
   private hasMatchRoom(state: Snapshot) {
     // A retained, departed tab for the recorded room is checked via MP at dispatch.
-    const attached = (room: { id: number; joined: boolean }) => room.joined !== false || room.id !== state.creation.roomId
+    const attached = (room: { id: number; joined: boolean }) =>
+      room.joined !== false || (room.id !== state.creation.roomId && !this.irc.wasRoomDisbanded(room.id))
     return (state.room?.kind === 'match' && attached(state.room)) ||
       state.rooms?.some(room => /^#mp_[1-9]\d*$/.test(room.channel) && attached(room)) === true
   }
@@ -148,6 +151,7 @@ export class OclrRelay {
       this.binding = {
         subjectId, fixtureId, connectionId: reply.connectionId, roomId, roomEpoch, username, sequence: 0,
         receiptReasons: reply.receiptReasons === true, creationReasons: reply.creationReasons === true,
+        forceMake: reply.forceMake === true,
         bpSync: reply.bpSync === true,
         scoreNotices: reply.scoreNotices === true,
         namedScoreNotices: reply.bpSync === true && reply.scoreNotices === true && reply.namedScoreNotices === true,
@@ -225,6 +229,8 @@ export class OclrRelay {
         if (this.consumed.size > 2000) throw new Error('Relay session limit')
         if (binding.roomId === 0) {
           let dispatched = false
+          const offer = this.forceMakeOffer
+          this.forceMakeOffer = null
           try {
             const current = this.irc.state
             const name = /^!mp make (.{1,200})$/u.exec(command.text)?.[1]
@@ -240,7 +246,12 @@ export class OclrRelay {
             this.assertCanMake(current)
             const requestId = current.creation.requestId
             const previous = current.creation.roomId
-            if (previous !== null) {
+            const forcing = command.forceFromCommandId !== undefined
+            if (forcing && (!binding.forceMake || !offer || offer.commandId !== command.forceFromCommandId ||
+                offer.text !== command.text || offer.roomId !== previous || offer.requestId !== requestId)) {
+              throw new RoomCreationError('make_review')
+            }
+            if (previous !== null && !this.irc.wasRoomDisbanded(previous)) {
               const ircGeneration = this.irc.sessionGeneration
               const websiteGeneration = this.oclr.sessionGeneration
               const result = await readMpRoomStatus(this.fetcher, previous)
@@ -250,7 +261,12 @@ export class OclrRelay {
               if (this.oclr.sessionGeneration !== websiteGeneration || this.irc.sessionGeneration !== ircGeneration) throw new RoomCreationError('make_access')
               if (latest.creation.requestId !== requestId ||
                   latest.creation.roomId !== previous) throw new RoomCreationError('make_review')
-              if (result.status !== 'closed') throw new RoomCreationError(result.status === 'open' ? 'make_previous_open' : 'make_mp_unavailable')
+              if (result.status === 'open') throw new RoomCreationError('make_previous_open')
+              if (result.status === 'unknown' && !forcing) {
+                if (!binding.forceMake) throw new RoomCreationError('make_mp_unavailable')
+                this.forceMakeOffer = { commandId: command.id, text: command.text, roomId: previous, requestId }
+                throw new RoomCreationError('make_force_available')
+              }
             }
             this.irc.createWebsiteRoom({name, requestId, reviewed: true}, () => {
               dispatched = true
@@ -263,7 +279,7 @@ export class OclrRelay {
             this.receipts.push({commandId: command.id, status: dispatched ? 'unknown' : 'failed',
               reason: dispatched ? 'reply_timeout' : error instanceof RoomCreationError ? error.reason : 'local_rejected'})
           }
-        } else if (!same || irc.connection !== 'online' || command.target !== `#mp_${binding.roomId}` || this.pending) this.receipts.push({commandId: command.id, status: 'failed', reason: this.pending ? 'pending_operation' : 'target_changed'})
+        } else if (command.forceFromCommandId || !same || irc.connection !== 'online' || command.target !== `#mp_${binding.roomId}` || this.pending) this.receipts.push({commandId: command.id, status: 'failed', reason: this.pending ? 'pending_operation' : 'target_changed'})
         else if (isBpNotice(command.text) || isScoreNotice(command.text)) {
           let dispatched = false
           let reason: FailureReason = 'local_rejected'
@@ -324,6 +340,7 @@ export class OclrRelay {
     this.local = undefined
     local?.stop()
     this.creation = null
+    this.forceMakeOffer = null
     this.generation++; this.binding = null; this.pending = null; this.receipts = []; this.consumed.clear()
     if (this.timer) clearTimeout(this.timer); this.timer = null
     this.oclr.updateRelay({status: 'off', roomId: null, error: null})

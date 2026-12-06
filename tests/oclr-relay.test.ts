@@ -11,12 +11,14 @@ import { id, meta } from './fixtures/oclr.ts'
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function until(predicate: () => boolean) { for (let i = 0; i < 400; i++) { if (predicate()) return; await delay(10) } throw Error('Timed out') }
-function harness(receiptReasons = true, bpSync = false, scoreNotices = false, namedScoreNotices = false, fetcher: typeof fetch = async () => { throw Error('No synthetic MP response') }, creationReasons = false) {
+function harness(receiptReasons = true, bpSync = false, scoreNotices = false, namedScoreNotices = false, fetcher: typeof fetch = async () => { throw Error('No synthetic MP response') }, creationReasons = false, forceMake = false) {
   const requests: any[] = [], writes: any[] = []
   const irc = Object.assign(new EventEmitter(), {sessionGeneration: 1, state: {connection: 'online', username: 'Ref_Name', creation: {status: 'unreviewed', requestId: id(80), roomId: null}, room: {id: 123, epoch: 1, joined: true, kind: 'match', binding: 'verified', referee: 'listed'}, messages: [] as any[]}, relayNoticeReady(): boolean {return true}, relayNotice(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}, relayReady(): boolean {return true}, relayRefresh() {}, relayBlocked(): boolean {return false}, relaySend(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}})
   let command: any = null, fail = false
+  Object.assign(irc, { wasRoomDisbanded: () => false })
   const capabilities = {
     ...(creationReasons ? {creationReasons: true} : {}),
+    ...(forceMake ? {forceMake: true} : {}),
     ...(receiptReasons ? {receiptReasons: true} : {}),
     ...(bpSync ? {bpSync: true} : {}),
     ...(scoreNotices ? {scoreNotices: true} : {}),
@@ -626,11 +628,20 @@ test('refreshing before relay bind rejects duplicate starts and cancelled or cha
 
 test('make checks the recorded MP before writing and reports why an attempt was refused', async () => {
   const closed = {match: {id: 456, end_time: '2020-01-01T00:00:00Z'}, current_game_id: null}
+  const terminal = { id: 41, timestamp: '2020-01-01T00:00:00Z', user_id: null, game: null, detail: { type: 'other', text: 'The match was disbanded!' } }
+  const afterDisband = {
+    match: { id: 456, end_time: null }, current_game_id: 2, first_event_id: 1, latest_event_id: 42,
+    events: [terminal, { id: 42, user_id: 50, detail: { type: 'player-left' } }],
+  }
   const cases = [
     {name:'closed', data:closed, reason:null},
     {name:'closed in this session', status:'created', data:closed, reason:null},
     {name:'open', data:{match:{id:456, end_time:null},current_game_id:null}, reason:'make_previous_open'},
     {name:'terminal event', data:{match:{id:456,end_time:null},current_game_id:null,latest_event_id:42,events:[{id:42,timestamp:'2020-01-01T00:00:00Z',user_id:null,game:null,detail:{type:'match-disbanded'}}]}, reason:null},
+    {name:'legacy disband before departure', data:afterDisband, reason:null},
+    {name:'official disband with actor', data:{...afterDisband, events:[{...terminal, user_id: 50, detail: { type: 'match-disbanded' }}]}, reason:null},
+    {name:'player text impersonating a disband', data:{...afterDisband, events:[{...terminal, user_id: 50}]}, reason:'make_previous_open'},
+    {name:'disband confirmed by IRC', disbanded:true, reason:null},
     {name:'conflicting current game',data:{...closed,current_game_id:2},reason:'make_mp_unavailable'},
     {name:'wrong room', data:{...closed,match:{...closed.match,id:457}}, reason:'make_mp_unavailable'},
     {name:'lookup failed', reason:'make_mp_unavailable'},
@@ -652,6 +663,7 @@ test('make checks the recorded MP before writing and reports why an attempt was 
       return c.data ? Response.json(c.data) : new Response(null, {status:404})
     }, !c.legacy)
     f.irc.state.room = null as any
+    if (c.disbanded) Object.assign(f.irc, { wasRoomDisbanded: (id: number) => id === 456 })
     Object.assign(f.irc.state.creation,{status:c.status ?? 'unreviewed',roomId:c.review ? null : 456,needsReview:!!c.review})
     ;(f.irc as any).createWebsiteRoom = (input: unknown, dispatch: () => void) => { dispatch(); f.writes.push(input) }
     try {
@@ -661,7 +673,7 @@ test('make checks the recorded MP before writing and reports why an attempt was 
       const receipt = f.requests.flatMap(r => r.receipts ?? [])[0]
       assert.deepEqual(receipt, {commandId:id(191), status:c.reason ? 'failed' : 'sent', ...(c.reason ? {reason:c.reason} : {})}, c.name)
       assert.equal(f.writes.length,c.reason ? 0 : 1,c.name)
-      assert.deepEqual(reads, c.review || ['awaiting','unknown','blocked'].includes(c.status ?? '') ? [] : ['https://osu.ppy.sh/community/matches/456?limit=1'],c.name)
+      assert.deepEqual(reads, c.disbanded || c.review || ['awaiting','unknown','blocked'].includes(c.status ?? '') ? [] : ['https://osu.ppy.sh/community/matches/456?limit=20'],c.name)
     } finally { await f.relay.stop() }
   }))
 })
@@ -677,6 +689,49 @@ test('pre-creation relay still requires an available panel and rejects a hidden 
       assert.equal(f.writes.length, 0)
     } finally { await f.relay.stop() }
   }
+})
+
+test('force make requires a matching unused offer and still refuses a known-open room', async () => {
+  await Promise.all(['unknown', 'open', 'changed room', 'invalid offer'].map(async outcome => {
+    let reads = 0
+    const f = harness(true, false, false, false, async () => {
+      if (++reads === 2 && outcome === 'open') {
+        return Response.json({ match: { id: 456, end_time: null }, current_game_id: null })
+      }
+      return new Response(null, { status: 503 })
+    }, true, true)
+    f.irc.state.room = null as any
+    Object.assign(f.irc.state.creation, { roomId: 456 })
+    ;(f.irc as any).createWebsiteRoom = (input: unknown, dispatch: () => void) => {
+      dispatch()
+      f.writes.push(input)
+      f.irc.state.creation.status = 'awaiting'
+    }
+    const first = { id: id(191), target: 'BanchoBot', text: '!mp make Synthetic new room' }
+    const receipt = (commandId: string) => f.requests.flatMap(r => r.receipts ?? []).find(r => r.commandId === commandId)
+    try {
+      await f.relay.start()
+      f.command(first)
+      await until(() => receipt(first.id) !== undefined)
+      assert.equal(receipt(first.id).reason, 'make_force_available')
+      assert.deepEqual(f.writes, [])
+
+      if (outcome === 'changed room') f.irc.state.creation.roomId = 457 as any
+      const forced = { ...first, id: id(192), forceFromCommandId: outcome === 'invalid offer' ? id(193) : first.id }
+      f.command(forced)
+      await until(() => receipt(forced.id) !== undefined)
+      assert.equal(receipt(forced.id).status, outcome === 'unknown' ? 'sent' : 'failed')
+      assert.equal(receipt(forced.id).reason, outcome === 'unknown' ? undefined : outcome === 'open' ? 'make_previous_open' : 'make_review')
+      assert.equal(reads, outcome === 'unknown' || outcome === 'open' ? 2 : 1)
+      assert.equal(f.writes.length, outcome === 'unknown' ? 1 : 0)
+
+      const duplicate = { ...forced, id: id(194) }
+      f.command(duplicate)
+      await until(() => receipt(duplicate.id) !== undefined)
+      assert.equal(receipt(duplicate.id).status, 'failed')
+      assert.equal(f.writes.length, outcome === 'unknown' ? 1 : 0)
+    } finally { await f.relay.stop() }
+  }))
 })
 
 test('a pending Mods command waits for room readiness without requesting any settings reads', async t => {

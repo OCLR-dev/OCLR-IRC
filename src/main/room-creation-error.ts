@@ -1,6 +1,7 @@
 export type CreationFailure =
   | 'make_previous_open'
   | 'make_mp_unavailable'
+  | 'make_force_available'
   | 'make_review'
   | 'make_bound_room'
   | 'make_storage'
