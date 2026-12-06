@@ -40,6 +40,7 @@ const action = z.discriminatedUnion('action', [
       action: z.literal('queue'),
       requestKey: z.uuid(),
       text: z.string().min(1).max(300),
+      forceFromCommandId: z.uuid().optional(),
     })
     .strict(),
   z.object({ action: z.literal('sync_selection'), eventId: z.uuid() }).strict(),
@@ -81,6 +82,7 @@ type Command = {
   }
   startObserved?: true
   baseline?: string[]
+  forceFromCommandId?: string
 }
 
 function observed(
@@ -236,8 +238,13 @@ export class LocalIrcBridge {
       commands: this.commands
         .slice(-50)
         .map(
-          ({ baseline: _baseline, group: _group, dispatchedAt: _sent, start, startObserved, ...c }) =>
-            startObserved ? { ...c, start } : c,
+          ({ baseline: _baseline, group: _group, dispatchedAt: _sent, forceFromCommandId: _force, start, startObserved, ...c }) => ({
+            ...c,
+            ...(startObserved ? { start } : {}),
+            ...(c.status === 'failed' && c.recordError === 'relay:make_force_available'
+              ? { forceMakeAvailable: true, recordError: 'relay:make_mp_unavailable' }
+              : {}),
+          }),
         ),
     }
   }
@@ -490,6 +497,15 @@ export class LocalIrcBridge {
     )
       throw rejectAccess()
     if (make && this.room) throw new RoomCreationError('make_bound_room')
+    const forceFromCommandId = input.action === 'queue' ? input.forceFromCommandId : undefined
+    if (forceFromCommandId) {
+      const previous = this.commands.at(-1)
+      if (!make || !previous || previous.id !== forceFromCommandId ||
+          previous.target !== 'BanchoBot' || previous.status !== 'failed' ||
+          previous.recordError !== 'relay:make_force_available' || previous.text !== input.text) {
+        throw new RoomCreationError('make_review')
+      }
+    }
     if (
       make &&
       this.commands.some(
@@ -545,6 +561,7 @@ export class LocalIrcBridge {
         automation: null,
         group: input.action === 'sync_selection' ? key : null,
         start,
+        forceFromCommandId,
       })
     }
     this.accepted.set(key, signature)
@@ -702,13 +719,14 @@ export class LocalIrcBridge {
           connectionId: this.id,
           sequence,
           command: command
-            ? { id: command.id, text: command.text, target: command.target }
+            ? { id: command.id, text: command.text, target: command.target, forceFromCommandId: command.forceFromCommandId }
             : null,
           bpSync: true,
           scoreNotices: true,
           namedScoreNotices: true,
           receiptReasons: true,
           creationReasons: true,
+          forceMake: true,
         },
         meta: {
           apiVersion: '1',

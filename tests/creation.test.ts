@@ -55,6 +55,25 @@ test('room names reject commands via line injection and bound Unicode titles', (
   for (const name of ['', ' ', 'x'.repeat(51), 'test\r\nPRIVMSG BanchoBot :!mp close', 'test\0', 'x\u2028y', 123]) assert.throws(() => matchName(name))
 })
 
+test('only a same-room BanchoBot disband closes the previously created room', async () => {
+  const f = await fixture()
+  try {
+    await login(f.session)
+    f.session.createRoom(input(f.session))
+    await until(() => f.sent.includes('PRIVMSG BanchoBot :!mp make 測試'))
+    confirmed(f.peer())
+    await until(() => f.session.state.room?.referee === 'listed')
+    f.peer().write(':BanchoBot PRIVMSG #mp_10 :The match was disbanded!\n:Player PRIVMSG #mp_9 :The match was disbanded!\n')
+    await until(() => f.session.state.messages.some(message => message.sender === 'Player'))
+    assert.equal(f.session.wasRoomDisbanded(9), false)
+    assert.equal(f.session.state.room?.joined, true)
+    f.peer().write(':BanchoBot PRIVMSG #mp_9 :The match was disbanded!\n')
+    await until(() => f.session.state.room?.joined === false)
+    assert.equal(f.session.wasRoomDisbanded(9), true)
+    assert.equal(f.session.wasRoomDisbanded(10), false)
+  } finally { await f.close() }
+})
+
 test('SQLite intent survives restart, compares competing writes and stores no command/name/plaintext account', () => {
   const dir = mkdtempSync(join(tmpdir(), 'oclr-journal-test-')), file = join(dir, 'creation.sqlite')
   let store = new SqliteCreationStore(file)

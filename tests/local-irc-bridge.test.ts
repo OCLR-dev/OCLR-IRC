@@ -275,7 +275,7 @@ test(
       await new Promise((resolve) => setImmediate(resolve))
     assert.equal(bridge.confirmed(closing.id), true)
     assert.deepEqual(reads, [
-      'https://osu.ppy.sh/community/matches/123?limit=1',
+      'https://osu.ppy.sh/community/matches/123?limit=20',
     ])
     state.panel.workspace.canRecord = false
     assert.equal(
@@ -388,7 +388,7 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
     proof: proofs.finishProof,
   })
   // Exercise pre-creation requests over an actual paired local socket.
-  const queue = async (requestKey: string) => {
+  const queue = async (requestKey: string, forceFromCommandId?: string) => {
     const id = randomUUID()
     const reply = new Promise<any>((resolve) => {
       function onMessage(raw: Buffer) {
@@ -404,7 +404,7 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
       JSON.stringify({
         type: 'request',
         id,
-        body: { action: 'queue', requestKey, text: '!mp make Local test' },
+        body: { action: 'queue', requestKey, text: '!mp make Local test', forceFromCommandId },
       }),
     )
     return reply
@@ -426,11 +426,23 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
   ])
   const replay = await queue(requestKey)
   assert.equal(replay.view.commands[0].recordError, 'relay:make_previous_open')
+  assert.equal((await queue(randomUUID(), blocked.id)).reason, 'make_review')
   assert.equal((await tick(3)).value.data.command, null)
   assert.equal((await queue(randomUUID())).ok, true)
   const next = (await tick(4)).value.data.command!
   await tick(5, [
-    { commandId: next.id, status: 'unknown', reason: 'reply_timeout' },
+    { commandId: next.id, status: 'failed', reason: 'make_force_available' },
+  ])
+  const forceKey = randomUUID()
+  const forced = await queue(forceKey, next.id)
+  assert.equal(forced.ok, true)
+  assert.equal(forced.view.commands.find((command: { id: string }) => command.id === next.id).forceMakeAvailable, true)
+  assert.equal((await queue(forceKey, next.id)).ok, true)
+  assert.equal((await queue(randomUUID(), next.id)).reason, 'make_review')
+  const dispatched = (await tick(6)).value.data.command!
+  assert.equal(dispatched.forceFromCommandId, next.id)
+  await tick(7, [
+    { commandId: dispatched.id, status: 'unknown', reason: 'reply_timeout' },
   ])
   assert.equal((await queue(randomUUID())).reason, 'make_review')
   const duplicate = new WebSocket(
