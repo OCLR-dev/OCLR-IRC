@@ -135,6 +135,7 @@ test('website relay updates the original !mp set row from the BanchoBot reply', 
     f.session.relaySend({...target, text: command})
     const row = () => f.session.state.messages.find(message => message.kind === 'self' && message.text === command)
     assert.equal(row()?.delivery, 'unconfirmed')
+    assert.equal(row()?.source, 'auto')
     f.peer().write(`:BanchoBot PRIVMSG #mp_9 :${reply}\n`)
     await until(() => f.session.state.messages.some(message => message.kind === 'bot' && message.text === reply))
     assert.equal(row()?.delivery, 'observed')
