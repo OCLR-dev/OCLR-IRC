@@ -10,7 +10,7 @@ import type { OclrSnapshot } from './oclr-contracts.ts'
 import type { AppPreferences, AppSettings } from './preferences.ts'
 
 export type Connection = 'offline' | 'connecting' | 'online' | 'error' | 'reconnecting' | 'suspended'
-export interface Message { id: number; rowIndex: number; time: string; sender: string; text: string; kind: 'system' | 'bot' | 'chat' | 'self'; delivery?: 'sent' | 'unconfirmed' | 'observed' | 'unknown'; queryReply?: 'settings' | 'listrefs' }
+export interface Message { id: number; rowIndex: number; time: string; sender: string; text: string; kind: 'system' | 'bot' | 'chat' | 'self'; delivery?: 'sent' | 'unconfirmed' | 'observed' | 'unknown'; queryReply?: 'settings' | 'listrefs'; source?: 'manual' | 'auto' | 'plan' }
 export interface RoomTarget { roomId: number; roomEpoch: number }
 export interface PlayerSlot { slot: number; osuId: number; username: string; status: string; team: 'red' | 'blue' | null; host: boolean }
 export interface RoomPick { beatmapId: number; slot: string }
