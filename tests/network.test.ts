@@ -5,7 +5,7 @@ import net from 'node:net'
 import type { Duplex } from 'node:stream'
 import test from 'node:test'
 import { IrcSession } from '../src/main/irc.ts'
-import { NetworkTransport } from '../src/main/network.ts'
+import { NetworkTransport, ProxyConnectionError } from '../src/main/network.ts'
 
 async function listen(server: http.Server | net.Server) {
   server.listen(0, '127.0.0.1')
@@ -115,4 +115,64 @@ test('a rejected HTTP CONNECT never receives credentials or falls back to direct
   })
   assert.equal(irc.state.error, '無法透過代理連線。請檢查代理設定。')
   assert.equal(attempts, 1)
+})
+
+test('system mode resolves the Bancho route, follows proxy order, and keeps loopback fetches local', { timeout: 5000 }, async t => {
+  const attempts: string[] = []
+  const rejecting = http.createServer().on('connect', (_request, socket) => {
+    attempts.push('rejecting')
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+  })
+  const accepting = http.createServer().on('connect', (request, socket, head) => {
+    attempts.push('accepting')
+    assert.equal(request.url, 'irc.ppy.sh:6667')
+    assert.equal(head.length, 0)
+    socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+    let received = ''
+    socket.on('data', chunk => {
+      received += chunk.toString()
+      if (!received.endsWith('USER Referee 0 * :OCLR IRC\r\n')) return
+      assert.match(received, /^PASS synthetic-irc-password\r\n/)
+      socket.write(':server 001 Referee :Welcome\r\n')
+    })
+  })
+  const local = http.createServer((_request, response) => response.end('local'))
+  const first = await listen(rejecting), second = await listen(accepting)
+  const network = new NetworkTransport({
+    async resolveProxy(url) {
+      assert.equal(url, 'https://irc.ppy.sh:6667/')
+      return 'PROXY 127.0.0.1:' + first + '; PROXY 127.0.0.1:' + second
+    },
+    async fetch(url, options) {
+      assert.equal(url, 'https://app.example.test/resource')
+      assert.equal(options?.redirect, 'error')
+      assert.equal(options?.credentials, 'omit')
+      return new Response('system')
+    }
+  })
+  network.setProxy({ mode: 'system' })
+  const irc = new IrcSession(signal => network.connectIrc(signal))
+  t.after(() => { irc.logout(); local.close(); rejecting.close(); accepting.close() })
+  const online = once(irc, 'authenticated')
+  irc.login({ username: 'Referee', password: 'synthetic-irc-password' })
+  await online
+  assert.deepEqual(attempts, ['rejecting', 'accepting'])
+  assert.equal(await (await network.fetch('https://app.example.test/resource', { redirect: 'error' })).text(), 'system')
+  assert.equal(await (await network.fetch('http://127.0.0.1:' + await listen(local))).text(), 'local')
+})
+
+test('failed or cancelled system proxy resolution does not open a direct IRC connection', async t => {
+  const direct = t.mock.method(net, 'createConnection', () => { throw new Error('Unexpected direct connection') })
+  let finish!: (route: string) => void
+  let routes: Promise<string> = Promise.resolve('PROXY invalid:0')
+  const network = new NetworkTransport({ resolveProxy: () => routes, fetch: () => assert.fail('Unexpected fetch') })
+  network.setProxy({ mode: 'system' })
+  await assert.rejects(async () => network.connectIrc(new AbortController().signal), ProxyConnectionError)
+  routes = new Promise(resolve => { finish = resolve })
+  const opening = new AbortController()
+  const connecting = network.connectIrc(opening.signal)
+  opening.abort()
+  await assert.rejects(async () => connecting, ProxyConnectionError)
+  finish('DIRECT')
+  assert.equal(direct.mock.callCount(), 0)
 })

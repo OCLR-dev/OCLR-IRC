@@ -8,7 +8,7 @@ import { SqliteOperationStore } from './operation-store.ts'
 import { EncryptedJournal } from './encrypted-journal.ts'
 import { registerJournal } from './journal-ipc.ts'
 import { fetchBeatmapDuration } from './beatmap-duration.ts'
-import { app, BrowserWindow, ipcMain, shell, powerMonitor, safeStorage, clipboard, nativeImage, Notification } from 'electron'
+import { app, BrowserWindow, ipcMain, shell, powerMonitor, safeStorage, clipboard, nativeImage, Notification, session, type Session } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IrcSession } from './irc.ts'
@@ -33,7 +33,18 @@ import { version as packageVersion } from '../../package.json'
 app.setPath('userData', app.getPath('userData'))
 app.setName('OCLR IRC')
 
-const network = new NetworkTransport()
+let systemSession: Promise<Session> | undefined
+function systemNetworkSession() {
+  return systemSession ??= app.whenReady().then(async () => {
+    const transport = session.fromPartition('oclr-system-network', { cache: false })
+    await transport.setProxy({ mode: 'system' })
+    return transport
+  })
+}
+const network = new NetworkTransport({
+  fetch: async (input, init) => (await systemNetworkSession()).fetch(input instanceof URL ? input.href : input, init),
+  resolveProxy: async url => (await systemNetworkSession()).resolveProxy(url)
+})
 const irc = new IrcSession(signal => network.connectIrc(signal), {}, id => fetchBeatmapDuration(id, network.fetch))
 const oclr = new OclrSession({ origin: process.env.OCLR_SERVER_ORIGIN, version: app.getVersion(), platform: process.platform, fetcher: network.fetch, openExternal: url => shell.openExternal(url), writeClipboard: text => clipboard.writeText(text) })
 const relay = new OclrRelay(oclr, irc, network.fetch)

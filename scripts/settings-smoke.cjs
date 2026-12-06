@@ -86,7 +86,7 @@ async function main() {
   assert.equal(settings.preferences.notifyMatchStarted, true)
   assert.equal(settings.preferences.notifyMatchFinished, !restart)
   assert.equal(settings.preferences.notifyOnlyInBackground, restart)
-  assert.deepEqual(settings.preferences.networkProxy, restart ? savedProxy : { mode: 'direct' })
+  assert.deepEqual(settings.preferences.networkProxy, restart ? savedProxy : { mode: 'system' })
   assert.equal(await js('document.documentElement.lang'), 'en')
   assert.equal(await js('document.body.textContent.includes("Quit")'), false)
   assert.equal(await js('Boolean(document.querySelector(".sidebar-note"))'), false)
@@ -346,7 +346,8 @@ async function main() {
     await js('Array.from(document.querySelectorAll("[role=tab]")).find(tab => tab.textContent === "Network").click()')
     const mode = '.network-proxy-form button[aria-haspopup]'
     const saveProxy = '.network-proxy-form button[type=submit]'
-    await until(() => js(`document.querySelector('${mode}')?.textContent === 'Direct connection'`))
+    await until(() => js(`document.querySelector('${mode}')?.textContent === 'Use system proxy'`))
+    assert.equal(await js('Boolean(document.querySelector("[name=proxyHost]"))'), false)
     await js(`document.querySelector('${mode}').click()`)
     await until(() => js('Array.from(document.querySelectorAll("[role=option]")).some(option => option.textContent === "SOCKS5")'))
     assert.equal(await js('Array.from(document.querySelectorAll("[role=option]")).some(option => option.textContent === "HTTP CONNECT")'), true)

@@ -32,7 +32,7 @@ export interface AppSettings { preferences: AppPreferences; locale: AppLocale; v
 export const DEFAULT_PREFERENCES: AppPreferences = {
   closeToBackground: true, language: 'system', restoreIrcLogin: false, autoRefreshOclr: true,
   chatFontSize: 12, chatFontFamily: 'default', chatTimestamp: 'seconds', chatSendShortcut: 'enter', foldBanchoQueries: true,
-  notifyPlayersReady: true, notifyMatchStarted: true, notifyMatchFinished: true, notifyOnlyInBackground: false, networkProxy: { mode: 'direct' }
+  notifyPlayersReady: true, notifyMatchStarted: true, notifyMatchFinished: true, notifyOnlyInBackground: false, networkProxy: { mode: 'system' }
 }
 export function preferencesInput(value: unknown): AppPreferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('無效的設定。')

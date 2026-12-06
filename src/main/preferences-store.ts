@@ -23,10 +23,11 @@ export class PreferencesStore {
       if (!stat.isFile() || stat.size > 1024) return
       const saved = JSON.parse(readFileSync(fd, 'utf8'))
       const { schema, preferences, ircLoginActive } = saved
-      if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(schema) || !preferences) return
+      if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(schema) || !preferences) return
       if (schema !== 1 && typeof ircLoginActive !== 'boolean') return
       if (schema < 9 && Object.hasOwn(preferences, 'notifyMatchStarted')) return
       if (schema < 8 && Object.hasOwn(preferences, 'networkProxy')) return
+      if (schema < 10 && preferences.networkProxy?.mode === 'system') return
       if (schema < 7 && (Object.hasOwn(preferences, 'chatSendShortcut') || Object.hasOwn(preferences, 'foldBanchoQueries'))) return
       if (schema < 6 && Object.keys(schema6Defaults).some(key => Object.hasOwn(preferences, key))) return
       if (schema < 5 && Object.hasOwn(preferences, 'chatFontFamily')) return
@@ -62,7 +63,7 @@ export class PreferencesStore {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 })
     const temp = this.file + '.tmp'
     try {
-      writeFileSync(temp, JSON.stringify({ schema: 9, preferences: value, ircLoginActive: active }), { mode: 0o600 })
+      writeFileSync(temp, JSON.stringify({ schema: 10, preferences: value, ircLoginActive: active }), { mode: 0o600 })
       renameSync(temp, this.file)
     } finally { rmSync(temp, { force: true }) }
     this.value = value; this.active = active

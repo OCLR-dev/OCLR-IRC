@@ -23,6 +23,7 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
   "網路代理": {"zh-Hans": "网络代理", "en": "Network proxy"},
   "連線方式": {"zh-Hans": "连接方式", "en": "Connection method"},
   "直連": {"zh-Hans": "直连", "en": "Direct connection"},
+  "跟隨系統代理": {"zh-Hans": "跟随系统代理", "en": "Use system proxy"},
   "代理主機": {"zh-Hans": "代理主机", "en": "Proxy host"},
   "儲存代理設定": {"zh-Hans": "保存代理设置", "en": "Save proxy settings"},
   "代理設定已儲存。": {"zh-Hans": "代理设置已保存。", "en": "Proxy settings saved."},

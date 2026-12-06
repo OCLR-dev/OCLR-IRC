@@ -67,18 +67,19 @@ function UpdateSettings({ platform }: { platform: string }) {
 
 function NetworkSettings({ proxy, disabled, save }: { proxy: NetworkProxy; disabled: boolean; save: (proxy: NetworkProxy) => Promise<boolean> }) {
   const [mode, setMode] = useState(proxy.mode)
-  const [host, setHost] = useState(proxy.mode === 'direct' ? '' : proxy.host)
-  const [port, setPort] = useState(proxy.mode === 'direct' ? '' : String(proxy.port))
+  const [host, setHost] = useState('host' in proxy ? proxy.host : '')
+  const [port, setPort] = useState('port' in proxy ? String(proxy.port) : '')
   const [feedback, setFeedback] = useState<'saved' | 'invalid' | null>(null)
-  const labels = { direct: tr('直連'), socks5: 'SOCKS5', http: 'HTTP CONNECT' }
+  const labels = { system: tr('跟隨系統代理'), direct: tr('直連'), socks5: 'SOCKS5', http: 'HTTP CONNECT' }
+  const custom = mode === 'socks5' || mode === 'http'
 
   async function submit() {
     let value: NetworkProxy
-    try { value = networkProxyInput(mode === 'direct' ? { mode } : { mode, host, port: /^\d+$/.test(port.trim()) ? Number(port) : NaN }) }
+    try { value = networkProxyInput(custom ? { mode, host, port: /^\d+$/.test(port.trim()) ? Number(port) : NaN } : { mode }) }
     catch { setFeedback('invalid'); return }
     setFeedback(null)
     if (await save(value)) {
-      if (value.mode !== 'direct') { setHost(value.host); setPort(String(value.port)) }
+      if ('host' in value) { setHost(value.host); setPort(String(value.port)) }
       setFeedback('saved')
     }
   }
@@ -90,7 +91,7 @@ function NetworkSettings({ proxy, disabled, save }: { proxy: NetworkProxy; disab
         const next = PROXY_MODES.find(option => option === selected)
         if (next) { setMode(next); setFeedback(null) }
       }} options={PROXY_MODES.map(value => ({ value, label: labels[value] }))} />
-      {mode !== 'direct' && <div className="network-proxy-fields">
+      {custom && <div className="network-proxy-fields">
         <TextField name="proxyHost" className="field" value={host} isDisabled={disabled} onChange={value => { setHost(value); setFeedback(null) }}>
           <Label>{tr('代理主機')}</Label><Input placeholder="127.0.0.1" autoComplete="off" spellCheck={false} maxLength={253} />
         </TextField>
