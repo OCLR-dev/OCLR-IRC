@@ -17,7 +17,7 @@ test('preferences persist across new instances; invalid, corrupt and failed writ
     const desired = { ...DEFAULT_PREFERENCES, closeToBackground: false, language: 'en' as const, restoreIrcLogin: true, autoRefreshOclr: false, chatFontSize: 24 as const, chatFontFamily: 'serif' as const }
     store.set(desired)
     assert.deepEqual(new PreferencesStore(file).get(), desired)
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { schema: 9, preferences: desired, ircLoginActive: false })
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { schema: 10, preferences: desired, ircLoginActive: false })
     for (const bad of [null, [], {}, { ...desired, language: 'fr' }, { ...desired, closeToBackground: 'false' }, { ...desired, restoreIrcLogin: 'true' }, { ...desired, autoRefreshOclr: 'false' }, { ...desired, token: 'not-allowed' }]) {
       assert.throws(() => store.set(bad)); assert.deepEqual(store.get(), desired)
     }
@@ -80,8 +80,8 @@ test('schema 2 migration enables OCLR updates without losing existing login elig
     const restarted = new PreferencesStore(file)
     assert.equal(restarted.get().autoRefreshOclr, false)
     assert.equal(restarted.ircLoginActive, true)
-    assert.equal(JSON.parse(readFileSync(file, 'utf8')).schema, 9)
-    writeFileSync(file, JSON.stringify({ schema: 9, preferences: { ...store.get(), autoRefreshOclr: 'false' }, ircLoginActive: true }))
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).schema, 10)
+    writeFileSync(file, JSON.stringify({ schema: 10, preferences: { ...store.get(), autoRefreshOclr: 'false' }, ircLoginActive: true }))
     assert.deepEqual(new PreferencesStore(file).get(), DEFAULT_PREFERENCES)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
@@ -147,19 +147,20 @@ test('schema 6 defaults to Enter and folding; both choices persist', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('schema 7 defaults to direct without losing login eligibility; proxy addresses persist across restarts', () => {
+test('older profiles without proxy preferences use the system default and keep login eligibility', () => {
   const dir = mkdtempSync(join(tmpdir(), 'oclr-proxy-settings-')), file = join(dir, 'preferences.json')
   try {
     const previous = { ...previousDefaults, ...newDefaults, restoreIrcLogin: true }
     writeFileSync(file, JSON.stringify({ schema: 7, preferences: previous, ircLoginActive: true }))
     const store = new PreferencesStore(file)
-    assert.deepEqual(store.get(), { ...previous, networkProxy: { mode: 'direct' }, notifyMatchStarted })
+    assert.deepEqual(store.get(), { ...previous, networkProxy: { mode: 'system' }, notifyMatchStarted })
     assert.equal(store.ircLoginActive, true)
     store.set({ ...store.get(), networkProxy: { mode: 'socks5', host: '[0:0:0:0:0:0:0:1]', port: 1080 } })
     const expected = { mode: 'socks5', host: '::1', port: 1080 }
     assert.deepEqual(new PreferencesStore(file).get().networkProxy, expected)
     for (const networkProxy of [
       { mode: 'https', host: 'proxy.example', port: 1080 }, { mode: 'direct', host: 'proxy.example', port: 1080 },
+      { mode: 'system', host: 'proxy.example' },
       ...['user:pass@proxy.example', 'http://proxy.example', 'proxy.example:8080', 'proxy.example\r\nHost: other', '::ggg', 'bad host'].map(host => ({ mode: 'http', host, port: 8080 })),
       ...[0, 65536, 1.5, '8080'].map(port => ({ mode: 'http', host: 'proxy.example', port })),
       { mode: 'socks5', host: 'proxy.example', port: 1080, password: 'synthetic' }
@@ -168,10 +169,23 @@ test('schema 7 defaults to direct without losing login eligibility; proxy addres
       assert.deepEqual(new PreferencesStore(file).get().networkProxy, expected)
     }
     const copy = store.get()
-    if (copy.networkProxy.mode !== 'direct') copy.networkProxy.host = 'changed.example'
+    if ('host' in copy.networkProxy) copy.networkProxy.host = 'changed.example'
     assert.deepEqual(store.get().networkProxy, expected)
     store.set({ ...store.get(), networkProxy: { mode: 'direct' } })
     assert.deepEqual(new PreferencesStore(file).get(), { ...previous, networkProxy: { mode: 'direct' }, notifyMatchStarted })
     assert.equal(new PreferencesStore(file).ircLoginActive, true)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('an upgrade preserves existing direct and custom proxy choices', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'oclr-proxy-upgrade-')), file = join(dir, 'preferences.json')
+  try {
+    for (const networkProxy of [{ mode: 'direct' }, { mode: 'http', host: 'proxy.example', port: 8080 }]) {
+      writeFileSync(file, JSON.stringify({ schema: 9, preferences: { ...DEFAULT_PREFERENCES, networkProxy }, ircLoginActive: false }))
+      const store = new PreferencesStore(file)
+      assert.deepEqual(store.get().networkProxy, networkProxy)
+      store.set({ ...store.get(), networkProxy: { mode: 'system' } })
+      assert.deepEqual(new PreferencesStore(file).get().networkProxy, { mode: 'system' })
+    }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

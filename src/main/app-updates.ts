@@ -159,7 +159,7 @@ export class AppUpdates {
       const installer = { url: info.url, size: info.size, sha512: info.sha512 }
       const proxy = this.proxy()
       const session = windows.netSession
-      if (proxy.mode === 'direct') await session.setProxy({ mode: 'direct' })
+      if (proxy.mode === 'direct' || proxy.mode === 'system') await session.setProxy({ mode: proxy.mode })
       else {
         const host = proxy.host.includes(':') ? `[${proxy.host}]` : proxy.host
         await session.setProxy({ mode: 'fixed_servers', proxyRules: `${proxy.mode}://${host}:${proxy.port}` })

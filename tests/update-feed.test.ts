@@ -96,7 +96,7 @@ test('scheduled Windows checks download a verified update once and wait for an e
   let checks = 0, downloads = 0, installations = 0
   let complete!: () => void
   const ready = new Promise<void>(resolve => { complete = resolve })
-  const updates = new AppUpdates(() => assert.fail('Unexpected update request'), () => ({ mode: 'direct' }), '0.9.13', state => {
+  const updates = new AppUpdates(() => assert.fail('Unexpected update request'), () => ({ mode: 'system' }), '0.9.13', state => {
     if (state.status === 'ready') complete()
   })
   Object.assign(updates, { windows: {
@@ -104,7 +104,7 @@ test('scheduled Windows checks download a verified update once and wait for an e
       checks++
       return { isUpdateAvailable: true, updateInfo: { version: '0.9.14', files: [{ url: '', size: contents.length, sha512: createHash('sha512').update(contents).digest('base64') }] } }
     },
-    netSession: { async setProxy() {}, async closeAllConnections() {} },
+    netSession: { async setProxy(config: unknown) { assert.deepEqual(config, { mode: 'system' }) }, async closeAllConnections() {} },
     async downloadUpdate() { downloads++; return [installer] },
     quitAndInstall() { installations++ }
   } })

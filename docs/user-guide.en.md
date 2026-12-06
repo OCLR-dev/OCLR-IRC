@@ -43,6 +43,6 @@ If room creation has an unknown result, the app blocks another attempt to preven
 
 ## Preferences and chat history
 
-- Open **Settings** in the sidebar to change the interface language, chat font and size, timestamps, or desktop notifications. Under **Network**, choose a direct connection, SOCKS5, or HTTP CONNECT. This applies to new IRC connections and OCLR and osu! requests from the app. [App settings](m1/app-settings.md)
+- Open **Settings** in the sidebar to change the interface language, chat font and size, timestamps, or desktop notifications. **Network** follows the system proxy by default. You can also choose a direct connection, SOCKS5, or HTTP CONNECT. [App settings](m1/app-settings.md)
 - With background mode enabled, closing the window keeps the connection active. Select **Quit** in the tray menu to disconnect. On systems with secure storage, you can also restore your IRC login on startup. Signing out manually requires you to sign in again. [Running in the background](m1/background-running.md)
 - Local chat logs are enabled by default. With secure storage, the app encrypts logs and keeps them for seven days, separately for each IRC account. On Linux or when secure storage is unavailable, logs stay in memory. Logs for website-linked rooms include regular player chat and exclude website commands, system and bot replies, and match data. Open **Records** to view, export, or clear chat logs. [Records](m1/records-center.md)
