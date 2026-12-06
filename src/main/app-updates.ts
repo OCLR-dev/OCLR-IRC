@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { NsisUpdater } from 'electron-updater'
+import type { CancellationToken, NsisUpdater, UpdateCheckResult } from 'electron-updater'
 import type { ProviderRuntimeOptions } from 'electron-updater/out/providers/Provider'
 import type { AppUpdateState } from '../shared/app-updates.ts'
 import type { NetworkProxy } from '../shared/network-proxy.ts'
@@ -10,6 +10,7 @@ import { decodeUpdatePublicKey, publicRelease, windowsUpdate } from './update-fe
 
 type WindowsInfo = Awaited<ReturnType<typeof windowsUpdate>>
 type Sparkle = { start(): void; check(): boolean }
+const WINDOWS_CHECK_INTERVAL = 6 * 60 * 60 * 1000
 
 async function verifyInstaller(path: string, info: WindowsInfo['files'][number]) {
   const file = await stat(path)
@@ -24,6 +25,8 @@ export class AppUpdates {
   private windows: NsisUpdater | null = null
   private sparkle: Sparkle | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
+  private cancellation: CancellationToken | undefined
+  private stopped = false
   private verifiedFile: { path: string; info: WindowsInfo['files'][number] } | null = null
 
   private readonly fetcher: typeof fetch
@@ -76,18 +79,27 @@ export class AppUpdates {
     })
     this.windows = windows
     this.update({ mode: 'windows' })
-    const schedule = (delay: number) => {
-      this.timer = setTimeout(() => {
-        if (!this.state.retryDownload && ['idle', 'current', 'error', 'available'].includes(this.state.status)) void this.check()
-        schedule(6 * 60 * 60 * 1000)
-      }, delay).unref()
-    }
-    schedule(15000)
+    this.scheduleWindowsCheck(15000)
   }
 
-  stop() { if (this.timer) clearTimeout(this.timer) }
+  private scheduleWindowsCheck(delay: number) {
+    this.timer = setTimeout(() => {
+      this.timer = null
+      void this.check().finally(() => {
+        if (!this.stopped) this.scheduleWindowsCheck(WINDOWS_CHECK_INTERVAL)
+      })
+    }, delay).unref()
+  }
+
+  stop() {
+    this.stopped = true
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    this.cancellation?.cancel()
+  }
 
   private update(patch: Partial<AppUpdateState>) {
+    if (this.stopped) return
     const next = { ...this.state, ...patch }
     if (patch.status && patch.status !== 'error') delete next.retryDownload
     this.state = next
@@ -109,55 +121,68 @@ export class AppUpdates {
   }
 
   async check() {
+    if (this.stopped) return
     if (this.sparkle) {
       this.update({ status: this.sparkle.check() ? 'idle' : 'error' })
       return
     }
     if (['checking', 'downloading', 'ready', 'installing'].includes(this.state.status)) return
+    const retryDownload = this.state.retryDownload
     this.update({ status: 'checking', version: null, progress: null })
     try {
-      let version: string | null
       if (this.windows) {
         const result = await this.windows.checkForUpdates()
-        version = result?.isUpdateAvailable ? result.updateInfo.version : null
-      } else version = await publicRelease(this.fetcher, this.version)
+        if (!this.stopped && result?.isUpdateAvailable) {
+          await this.downloadWindowsUpdate(this.windows, result)
+        } else this.update({ status: 'current' })
+        return
+      }
+      const version = await publicRelease(this.fetcher, this.version)
       this.update({ status: version ? 'available' : 'current', version })
-    } catch { this.update({ status: 'error' }) }
+    } catch {
+      if (retryDownload) this.downloadFailed()
+      else this.update({ status: 'error' })
+    }
   }
 
   async download() {
     if (!this.windows || (this.state.status !== 'available' && !(this.state.status === 'error' && this.state.retryDownload))) return
-    this.update({ status: 'downloading', progress: 0 })
+    await this.check()
+  }
+
+  private async downloadWindowsUpdate(windows: NsisUpdater, result: UpdateCheckResult) {
+    this.cancellation = result.cancellationToken
+    this.update({ status: 'downloading', version: result.updateInfo.version, progress: 0 })
     try {
-      const result = await this.windows.checkForUpdates()
-      if (!result?.isUpdateAvailable) { this.update({ status: 'current', version: null, progress: null }); return }
-      this.update({ version: result.updateInfo.version })
       const [info] = result.updateInfo.files
       if (!info?.size) throw new Error('Incomplete update file metadata')
       const installer = { url: info.url, size: info.size, sha512: info.sha512 }
       const proxy = this.proxy()
-      const session = this.windows.netSession
+      const session = windows.netSession
       if (proxy.mode === 'direct') await session.setProxy({ mode: 'direct' })
       else {
         const host = proxy.host.includes(':') ? `[${proxy.host}]` : proxy.host
         await session.setProxy({ mode: 'fixed_servers', proxyRules: `${proxy.mode}://${host}:${proxy.port}` })
       }
       await session.closeAllConnections()
-      const [path] = await this.windows.downloadUpdate()
+      if (this.stopped) return
+      const [path] = await windows.downloadUpdate(result.cancellationToken)
       if (!path) throw new Error('Missing downloaded installer')
       await this.verifyCachedInstaller(path, installer)
+      if (this.stopped) return
       this.verifiedFile = { path, info: installer }
       this.update({ status: 'ready', progress: null })
     } catch { this.downloadFailed() }
+    finally { this.cancellation = undefined }
   }
 
   async install() {
-    if (!this.windows || !this.verifiedFile || this.state.status !== 'ready') return
+    if (this.stopped || !this.windows || !this.verifiedFile || this.state.status !== 'ready') return
     const { path, info } = this.verifiedFile
     this.update({ status: 'installing' })
     try {
       await this.verifyCachedInstaller(path, info)
-      this.windows.quitAndInstall(true, true)
+      if (!this.stopped) this.windows.quitAndInstall(true, true)
     } catch { this.downloadFailed() }
   }
 }

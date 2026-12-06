@@ -22,6 +22,7 @@ OCLR IRC 是 osu! Chinese League Rookie（OCLR）裁判使用的桌面 IRC 客�
 
 ## 文件
 
+- Windows 安裝版會在背景下載新版。側欄出現「更新已就緒」後，可前往「關於」選擇重新啟動並安裝。[安裝與更新](docs/user-guide.md#安裝與更新)
 - [裁判使用指南](docs/user-guide.md)涵蓋各平台安裝、房間操作、網站連動與聊天記錄。
 - [開發指南](docs/development.md)提供本機執行、測試與打包指令。其他功能和設計文件見[文件索引](docs/README.md)。
 

@@ -16,7 +16,7 @@ Download the package for your system. The release page includes SHA-256 checksum
 
 The Windows installer adds an **OCLR IRC** shortcut to your desktop.
 
-Check for updates under **Settings → About**. On installed Windows builds, download the update and choose **Restart and install**. Sparkle handles updates on macOS. On Linux and portable Windows builds, follow the GitHub download link. [Release notes](releases/)
+Check for updates under **Settings → About**. The Windows installed edition checks for and downloads new versions in the background. When the download finishes, select **Update ready** in the sidebar, then choose **Restart and install**. Sparkle handles updates on macOS. On Linux and portable Windows builds, follow the GitHub download link. [Release notes](releases/)
 
 To test a specific commit, sign in to GitHub and download its build artifact. Artifacts are available for 30 days. Routine macOS test builds lack Apple notarization. Check the build information for the signing status of a particular download. [Desktop test builds](https://github.com/OCLR-dev/OCLR-IRC/actions/workflows/test-builds.yml)
 

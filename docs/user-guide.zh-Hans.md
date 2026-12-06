@@ -16,7 +16,7 @@
 
 Windows 安装程序会在当前用户的桌面创建 **OCLR IRC** 快捷方式。
 
-在“设置 → 关于”中可以检查更新。Windows 安装版可下载更新，完成后点击“重新启动并安装”。macOS 由 Sparkle 处理更新，Linux 和 Windows ZIP 版可通过同一页面的 GitHub 链接手动更新。各版本的改动见[版本说明](releases/)。
+在“设置 → 关于”中可以检查更新。Windows 安装版会自动检查并在后台下载，完成后侧栏会显示“更新已就绪”。点击该入口打开“关于”，再选择“重新启动并安装”。macOS 由 Sparkle 处理更新，Linux 和 Windows ZIP 版可通过同一页面的 GitHub 链接手动更新。各版本的改动见[版本说明](releases/)。
 
 要测试某次提交，登录 GitHub 后从 [Desktop test builds](https://github.com/OCLR-dev/OCLR-IRC/actions/workflows/test-builds.yml) 下载对应的测试包。测试包保留 30 天。常规 macOS 测试包未经 Apple 公证，签名状态请查看该次构建信息。
 

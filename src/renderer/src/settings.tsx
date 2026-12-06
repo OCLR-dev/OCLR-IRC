@@ -3,21 +3,37 @@ import { Button, Input, Label, Tabs, TextField } from '@heroui/react'
 import { WorkspaceCheckbox, WorkspaceSelect } from './controls'
 import { tr } from './i18n'
 import { BrandIcon } from './brand'
+import { Icon } from './icons'
 import { CHAT_FONT_FAMILIES, CHAT_FONT_SIZES, CHAT_SEND_SHORTCUTS, CHAT_TIMESTAMPS, modifiedEnterLabel, type AppPreferences, type AppSettings, type LanguagePreference } from '../../shared/preferences'
 import { networkProxyInput, PROXY_MODES, type NetworkProxy } from '../../shared/network-proxy'
 import type { AppUpdateState } from '../../shared/app-updates'
+
+function observeUpdateState(receive: (state: AppUpdateState) => void, onError?: () => void) {
+  const updates = window.oclr?.updates
+  if (!updates) return
+  let active = true, received = false
+  const unsubscribe = updates.onState(value => { received = true; receive(value) })
+  void updates.snapshot().then(value => { if (active && !received) receive(value) }, () => { if (active && !received) onError?.() })
+  return () => { active = false; unsubscribe() }
+}
+
+export function SettingsShortcut({ selected, onOpen }: { selected: boolean; onOpen: (updateReady: boolean) => void }) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => observeUpdateState(value => setReady(value.mode === 'windows' && value.status === 'ready')), [])
+  const label = ready ? tr('更新已就緒') : tr('設定')
+  return <div className="sidebar-settings">
+    <button className={selected ? 'nav-item selected' : 'nav-item'} title={label} aria-label={label} aria-current={selected ? 'page' : undefined} onClick={() => onOpen(ready)}>
+      <Icon name="settings" /><span className="nav-label" aria-live="polite">{label}</span>
+      {ready && <span className="tiny-dot active" aria-hidden="true" />}
+    </button>
+  </div>
+}
 
 function UpdateSettings({ platform }: { platform: string }) {
   const [state, setState] = useState<AppUpdateState | null>(null)
   const [error, setError] = useState(false)
   const updates = window.oclr?.updates
-  useEffect(() => {
-    if (!updates) return
-    let active = true, received = false
-    const unsubscribe = updates.onState(value => { received = true; setState(value) })
-    void updates.snapshot().then(value => { if (active && !received) setState(value) }, () => { if (active) setError(true) })
-    return () => { active = false; unsubscribe() }
-  }, [updates])
+  useEffect(() => observeUpdateState(setState, () => setError(true)), [])
   async function run(action: 'check' | 'download' | 'install' | 'openReleases') {
     setError(false)
     try {
@@ -36,6 +52,7 @@ function UpdateSettings({ platform }: { platform: string }) {
   const canDownload = state?.mode === 'windows' && (status === 'available' || status === 'error' && state.retryDownload)
   return <section className="settings-section" aria-labelledby="app-updates-title">
     <h2 id="app-updates-title">{tr('應用程式更新')}</h2>
+    {state?.mode === 'windows' && <p>{tr('新版會在背景下載，並在你選擇重新啟動後安裝。')}</p>}
     {platform === 'win32' && state?.mode === 'manual' && <p>{tr('請使用 GitHub 下載頁的 Windows 安裝程式，即可在程式內更新。')}</p>}
     <div className="about-links">
       {status === 'ready' ? <Button variant="primary" onPress={() => void run('install')}>{tr('重新啟動並安裝')}</Button>
@@ -89,7 +106,7 @@ function NetworkSettings({ proxy, disabled, save }: { proxy: NetworkProxy; disab
   </section>
 }
 
-export function SettingsView({ settings, onChange }: { settings: AppSettings; onChange: (settings: AppSettings) => void }) {
+export function SettingsView({ settings, onChange, tab, onTabChange }: { settings: AppSettings; onChange: (settings: AppSettings) => void; tab: string | number; onTabChange: (tab: string | number) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const chatFontLabels = { default: tr('預設字型'), serif: tr('襯線字型'), monospace: tr('等寬字型') }
@@ -111,7 +128,7 @@ export function SettingsView({ settings, onChange }: { settings: AppSettings; on
   }
   return <section className="settings-view enter">
     <h1>{tr('設定')}</h1>
-    <Tabs aria-label={tr('設定頁面')} defaultSelectedKey="general">
+    <Tabs aria-label={tr('設定頁面')} selectedKey={tab} onSelectionChange={onTabChange}>
       <Tabs.ListContainer><Tabs.List aria-label={tr('設定頁面')}>
         <Tabs.Tab id="general">{tr('一般')}<Tabs.Indicator /></Tabs.Tab>
         <Tabs.Tab id="network">{tr('網路')}<Tabs.Indicator /></Tabs.Tab>

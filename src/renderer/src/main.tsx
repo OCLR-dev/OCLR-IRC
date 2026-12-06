@@ -2,7 +2,7 @@ import { Icon } from './icons'
 import { BrandIcon } from './brand'
 import { AccountAvatar } from './account-avatar'
 import { useTranslation } from 'react-i18next'
-import { SettingsView } from './settings'
+import { SettingsShortcut, SettingsView } from './settings'
 import { changeLocale, tr, uiLocale } from './i18n'
 import { DEFAULT_PREFERENCES, resolveLocale, type AppSettings } from '../../shared/preferences'
 import { RecordsView, type RecordsTab } from './records'
@@ -42,6 +42,7 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
     return off
   }, [])
   const [page, setPage] = useState<'workbench' | 'room' | 'records' | 'settings'>('workbench')
+  const [settingsTab, setSettingsTab] = useState<string | number>('general')
   const [recordsTab, setRecordsTab] = useState<RecordsTab>('chat')
   useEffect(() => setRecordsTab('chat'), [state.username])
   function openOperations() { setRecordsTab('operations'); setPage('records') }
@@ -150,7 +151,11 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
         <button data-page="room" className={page === 'room' ? 'nav-item selected' : 'nav-item'} title={tr("IRC 聊天")} aria-current={page === 'room' ? 'page' : undefined} disabled={!online && !state.rooms.length} onClick={() => setPage('room')}><Icon name="room" /><span className="nav-label">{tr("IRC 聊天")}</span></button>
         <button data-page="records" className={page === 'records' ? 'nav-item selected' : 'nav-item'} title={tr("記錄中心")} aria-current={page === 'records' ? 'page' : undefined} onClick={() => setPage('records')}><Icon name="history" /><span className="nav-label">{tr("記錄中心")}</span></button>
       </nav>
-      <div className="sidebar-settings"><button className={page === 'settings' ? 'nav-item selected' : 'nav-item'} title={tr("設定")} aria-current={page === 'settings' ? 'page' : undefined} onClick={() => setPage('settings')}><Icon name="settings" /><span className="nav-label">{tr("設定")}</span></button></div>
+      <SettingsShortcut selected={page === 'settings'} onOpen={updateReady => {
+        if (updateReady) setSettingsTab('about')
+        else if (page !== 'settings') setSettingsTab('general')
+        setPage('settings')
+      }} />
       <div className="sidebar-footer" role="status" aria-label={`${state.username || 'osu! IRC'} · ${tr(statusText[state.connection])}`} title={`${state.username || 'osu! IRC'} · ${tr(statusText[state.connection])}`}><span className={`status-dot ${online ? 'online' : connecting ? 'connecting' : ''}`} aria-hidden="true" /><div><strong>{state.username || 'osu! IRC'}</strong><span>{tr(statusText[state.connection])}</span></div>{state.username && <LogoutButton label={tr("登出 IRC")} onPress={() => void logout()} />}</div>
     </aside>
     <div className="workspace">
@@ -189,7 +194,7 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
             <CreateRoom state={state} onClose={() => setCreateOpen(false)} onCreated={() => { setCreateOpen(false); setPage('room') }} />
           </Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
         </Modal>
-        {page === 'settings' ? <SettingsView settings={settings} onChange={applySettings} /> : page === 'records' ? <RecordsView key={state.username} state={state} tab={recordsTab} onTabChange={setRecordsTab} /> : page === 'workbench' ? <OclrView account={ircAccount} roomActions={
+        {page === 'settings' ? <SettingsView settings={settings} onChange={applySettings} tab={settingsTab} onTabChange={setSettingsTab} /> : page === 'records' ? <RecordsView key={state.username} state={state} tab={recordsTab} onTabChange={setRecordsTab} /> : page === 'workbench' ? <OclrView account={ircAccount} roomActions={
           <div className="room-actions workbench-room-actions">
             <Button size="sm" variant="secondary" className="fixture-create-room" isDisabled={!canOpenCreation} onPress={() => setCreateOpen(true)}>{state.creation.status === 'awaiting' ? tr("正在建立…") : tr("建立房間")}</Button>
             <Button size="sm" variant="secondary" className="fixture-join-room" isDisabled={!online || busy} onPress={() => openJoin('match')}>{tr("加入房間")}</Button>
