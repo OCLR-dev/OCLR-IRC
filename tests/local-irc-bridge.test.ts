@@ -70,12 +70,13 @@ test(
     const origin = 'https://referee.example.test',
       roomId = 123
     const reads: string[] = []
+    let mpGame: { id: number; beatmap_id: number; start_time: string } | undefined
     const bridge = new LocalIrcBridge(oclr, origin, async (url) => {
       reads.push(String(url))
       return Response.json({
         match: { id: roomId, end_time: new Date().toISOString() },
         current_game_id: null,
-        events: [],
+        events: mpGame ? [{ game: mpGame }] : [],
       })
     })
     t.after(() => bridge.stop())
@@ -223,36 +224,80 @@ test(
     assert.deepEqual(reads, [])
 
     state.panel = panelSchema.parse(exhibitionPanel(false, true)).data
-    const start = { action: 'queue', text: '!mp start 10', requestKey: randomUUID() }
-    assert.equal((await submit(start)).ok, true)
-    const startCommand = (await tick(5)).value.data.command!
-    assert.equal(startCommand.text, start.text)
-    bridge.markWritten(startCommand.id)
+    const bp = { action: 'sync_selection', eventId: id(402) }
+    assert.equal((await submit(bp)).ok, true)
+    const pickNotice = (await tick(5)).value.data.command!
+    assert.match(pickNotice.text, /PICK/)
+    const map = (await tick(6, [{ commandId: pickNotice.id, status: 'notified' }])).value.data.command!
+    assert.match(map.text, /^!mp map /)
+    bridge.markWritten(map.id)
     const line = (id: string, sender: string, text: string) =>
       ({ id, sender, text, at: new Date().toISOString() })
+    const echoedMap = line('100', subject.username, map.text)
+    const waiting = await tick(7, [{ commandId: map.id, status: 'unknown', reason: 'reply_timeout' }], [echoedMap])
+    assert.equal(waiting.value.data.command, null)
+    assert.equal((await submit({ action: 'status' })).view.commands.at(-1).status, 'queued')
+    const lateReply = line('101', 'BanchoBot', 'Changed beatmap to https://osu.ppy.sh/b/900000101 Synthetic')
+    const mods = (await tick(8, [], [echoedMap, lateReply])).value.data.command!
+    assert.match(mods.text, /^!mp mods /)
+    assert.equal((await submit(bp)).view.commands.filter((c: {id: string}) => c.id === map.id).length, 1)
+    bridge.markWritten(mods.id)
+    const echoedMods = line('102', subject.username, mods.text)
+    assert.equal((await tick(9, [{ commandId: mods.id, status: 'failed', reason: 'bancho_rejected' }], [echoedMods])).value.data.command, null)
+    assert.equal(mods.text, '!mp mods NF HD')
+    const lateMods = line('103', 'BanchoBot', 'Enabled NoFail, Hidden, disabled FreeMod')
+    const timer = (await tick(10, [], [echoedMods, lateMods])).value.data.command!
+    assert.equal(timer.text, '!mp timer 120')
+    bridge.markWritten(timer.id)
+    await tick(11, [{ commandId: timer.id, status: 'confirmed' }])
+
+    const start = { action: 'queue', text: '!mp start 10', requestKey: randomUUID() }
+    assert.equal((await submit(start)).ok, true)
+    const startCommand = (await tick(12)).value.data.command!
+    assert.equal(startCommand.text, start.text)
+    bridge.markWritten(startCommand.id)
     const transcript = [
       line('1', subject.username, start.text),
       line('2', 'BanchoBot', 'Match starts in 5 seconds'),
     ]
-    await tick(6, [{ commandId: startCommand.id, status: 'sent' }], transcript)
+    await tick(13, [{ commandId: startCommand.id, status: 'sent' }], transcript)
     assert.equal((await submit(start)).view.commands.at(-1).status, 'sent')
     transcript.push(
       line('3', 'BanchoBot', 'Match starts in 10 seconds'),
       line('4', 'BanchoBot', 'Queued the match to start in 10 seconds'),
     )
-    assert.equal((await tick(7, [], transcript)).value.data.command, null)
+    assert.equal((await tick(14, [], transcript)).value.data.command, null)
     const scheduled = (await submit(start)).view.commands.at(-1)
     assert.equal(scheduled.status, 'confirmed')
     assert.equal(scheduled.start, undefined, 'a countdown alone cannot record the attempt')
     transcript.push(line('5', 'BanchoBot', 'Good luck, have fun!'))
-    await tick(8, [], transcript)
+    await tick(15, [], transcript)
     assert.equal((await submit(start)).view.commands.at(-1).start, undefined)
     transcript.push(line('6', 'BanchoBot', 'The match has started!'))
-    await tick(9, [], transcript)
+    await tick(16, [], transcript)
     assert.equal((await submit(start)).view.commands.at(-1).start, undefined)
     transcript.push(line('7', 'BanchoBot', 'Beatmap: https://osu.ppy.sh/b/900000101 Synthetic'))
-    await tick(10, [], transcript)
+    await tick(17, [], transcript)
     assert.equal((await submit(start)).view.commands.at(-1).start.pickId, id(402))
+
+    const recovered = { action: 'queue', text: '!mp start 5', requestKey: randomUUID() }
+    assert.equal((await submit(recovered)).ok, true)
+    const queuedStart = (await tick(18)).value.data.command!
+    bridge.markWritten(queuedStart.id)
+    const echoedStart = line('110', subject.username, recovered.text)
+    const now = Date.now()
+    mpGame = { id: 1, beatmap_id: 900000101, start_time: new Date(now + 5000).toISOString() }
+    const clock = t.mock.method(Date, 'now', () => now + 6000)
+    try {
+      await tick(19, [{ commandId: queuedStart.id, status: 'unknown', reason: 'reply_timeout' }], [echoedStart])
+      const recoveredView = await submit({ action: 'status' })
+      assert.equal(recoveredView.view.commands.at(-1).status, 'confirmed')
+      assert.equal(recoveredView.view.commands.at(-1).start.attemptId, state.panel.workspace.projection.activeSelections.at(-1)?.attempts.at(-1)?.id)
+      assert.equal(reads.length, 1)
+    } finally {
+      clock.mock.restore()
+      reads.length = 0
+    }
 
     state.panel.workspace.projection.complete = true
     const close = {
@@ -261,11 +306,11 @@ test(
       text: '!mp close',
     }
     assert.equal((await submit(close)).ok, true)
-    const closing = (await tick(11)).value.data.command!
+    const closing = (await tick(20)).value.data.command!
     bridge.markWritten(closing.id)
     await bridge.request(fixtureId, {
       action: 'sync',
-      sequence: 12,
+      sequence: 21,
       projection: { status: 'disconnected', messages: [] },
       receipts: [
         { commandId: closing.id, status: 'unknown', reason: 'target_changed' },
@@ -385,6 +430,7 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
   client.send(JSON.stringify({ type: 'pair', proof: proofs.browserProof }))
   assert.deepEqual(JSON.parse(String((await once(client, 'message'))[0])), {
     type: 'paired',
+    recovery: true,
     proof: proofs.finishProof,
   })
   // Exercise pre-creation requests over an actual paired local socket.
@@ -430,7 +476,7 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
   assert.equal((await tick(3)).value.data.command, null)
   assert.equal((await queue(randomUUID())).ok, true)
   const next = (await tick(4)).value.data.command!
-  await tick(5, [
+  await tick(12, [
     { commandId: next.id, status: 'failed', reason: 'make_force_available' },
   ])
   const forceKey = randomUUID()
@@ -439,9 +485,9 @@ test('trusted WSS pairs with the same account and excludes a second WS controlle
   assert.equal(forced.view.commands.find((command: { id: string }) => command.id === next.id).forceMakeAvailable, true)
   assert.equal((await queue(forceKey, next.id)).ok, true)
   assert.equal((await queue(randomUUID(), next.id)).reason, 'make_review')
-  const dispatched = (await tick(6)).value.data.command!
+  const dispatched = (await tick(13)).value.data.command!
   assert.equal(dispatched.forceFromCommandId, next.id)
-  await tick(7, [
+  await tick(14, [
     { commandId: dispatched.id, status: 'unknown', reason: 'reply_timeout' },
   ])
   assert.equal((await queue(randomUUID())).reason, 'make_review')

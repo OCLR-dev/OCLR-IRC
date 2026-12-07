@@ -89,6 +89,7 @@ export class IrcSession extends EventEmitter {
   private durationRequests = new WeakMap<RoomView, string>()
   private settingsEvidence = new WeakMap<RoomView, ReturnType<SettingsCollector['observations']>>()
   private refereeRequested = new WeakSet<RoomView>()
+  private timedOutRoomReads = new WeakMap<RoomView, { epoch: number; kinds: Set<'join' | 'listrefs'> }>()
   private creationJoins = new Set<string>()
   private creationTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -342,7 +343,7 @@ export class IrcSession extends EventEmitter {
       try {
         if (kind === 'join') {
           this.send('JOIN ' + view.room.channel); view.joinSent = true; this.lastQueryAt = Date.now()
-          this.timeout(view, '加入房間逾時，請手動重新加入。')
+          this.timeout(view, '加入房間逾時，請手動重新加入。', 'join')
         } else if (view.room.joined) this.query({ roomId: view.room.id, roomEpoch: view.room.epoch, kind })
       } catch { view.error = '重新同步未完成，請手動查詢。' }
       this.publish(); this.pump()
@@ -518,7 +519,7 @@ export class IrcSession extends EventEmitter {
     if (view.room.kind === 'match' && !this.refereeRequested.has(view)) this.enqueue(view, 'listrefs')
     this.publish()
   }
-  private timeout(view: RoomView, message: string) {
+  private timeout(view: RoomView, message: string, retry?: 'join' | 'listrefs') {
     this.clearTimer(view)
     const generation = this.generation
     view.timer = setTimeout(() => {
@@ -526,7 +527,28 @@ export class IrcSession extends EventEmitter {
       if (view.collector) { view.collector.apply(view.room, true); this.expire(view); view.collector = null }
       view.timer = null; view.pending = null; view.refsHeader = false; view.error = message
       this.note(view, message); this.publish()
+      if (retry) this.retryRoomRead(view, retry, generation)
     }, this.timing.queryMs)
+  }
+  private retryRoomRead(view: RoomView, kind: 'join' | 'listrefs', generation: number) {
+    const epoch = view.room.epoch
+    let attempts = this.timedOutRoomReads.get(view)
+    if (attempts?.epoch !== epoch) {
+      attempts = { epoch, kinds: new Set() }
+      this.timedOutRoomReads.set(view, attempts)
+    }
+    if (attempts.kinds.has(kind)) return
+    attempts.kinds.add(kind)
+    setTimeout(() => {
+      if (generation !== this.generation || view.room.epoch !== epoch ||
+          this.views.get(view.room.id) !== view || !view.restore || view.pending ||
+          this.connection !== 'online') return
+      if (kind === 'join') {
+        if (view.room.joined) return
+        view.pending = 'join'
+      } else if (!view.room.joined || view.room.referee !== 'unknown') return
+      this.enqueue(view, kind)
+    }, 3000).unref()
   }
   private clearFresh(view: RoomView) {
     const timer = this.freshTimers.get(view)
@@ -589,7 +611,7 @@ export class IrcSession extends EventEmitter {
     }
     else { view.room.referee = 'unknown'; this.refereeRequested.add(view) }
     this.note(view, `!mp ${kind}`, 'self', this.username)
-    this.timeout(view, '尚未收到完整回覆；請稍後重新查詢，不代表沒有權限。'); this.publish()
+    this.timeout(view, '尚未收到完整回覆；請稍後重新查詢，不代表沒有權限。', kind === 'listrefs' ? kind : undefined); this.publish()
   }
   requestQuery(input: unknown) {
     const view = this.target(input), kind = (input as {kind?: unknown}).kind
@@ -887,8 +909,8 @@ export class IrcSession extends EventEmitter {
     const operationId = this.operations.begin('oclr', text.split(' ')[1], view.room.id, view.room.epoch, this.generation, text)
     this.lastQueryAt = Date.now()
     this.invalidateAfterMpCommand(view, text)
-    const message = this.note(view, text, 'self', this.username, 'unconfirmed', false, undefined, 'auto')
     onDispatch?.()
+    const message = this.note(view, text, 'self', this.username, 'unconfirmed', false, undefined, 'auto')
     try {
       this.send(`PRIVMSG ${view.room.channel} :${text}`)
       this.trackCommandReply(view, message)

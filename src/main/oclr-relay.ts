@@ -24,7 +24,7 @@ const replySchema = envelope(z.object({
   command: z.object({ id: uuid, text: z.string().max(300), target: z.string().regex(/^(?:#mp_[1-9]\d*|BanchoBot)$/), forceFromCommandId: uuid.optional() }).nullable(),
 }))
 type FailureReason = CreationFailure | 'pending_operation' | 'room_checks' | 'bancho_rejected' | 'reply_timeout' | 'invalid_command' | 'target_changed' | 'local_rejected'
-type Receipt = { proof?: NonNullable<ReturnType<typeof projectedMessage>>; commandId: string; status: 'sent' | 'notified' | 'confirmed' | 'failed' | 'unknown'; reason?: FailureReason; evidence?: {sender: string; target: string; text: string} }
+type Receipt = { proof?: NonNullable<ReturnType<typeof projectedMessage>>; commandId: string; status: 'sent' | 'notified' | 'confirmed' | 'failed' | 'unknown'; retryable?: true; reason?: FailureReason; evidence?: {sender: string; target: string; text: string} }
 const cleanProjectionText = (value: string) => value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '')
 const sensitiveProjectionText = (value: string) => /(?:password|access_token|refresh_token|code_verifier|oclr_desk_(?:at|rt)_|^\s*PASS\s|^\s*AUTHENTICATE\s)/i.test(value)
 function projectedMessage(message: Message) {
@@ -254,7 +254,14 @@ export class OclrRelay {
             if (previous !== null && !this.irc.wasRoomDisbanded(previous)) {
               const ircGeneration = this.irc.sessionGeneration
               const websiteGeneration = this.oclr.sessionGeneration
-              const result = await readMpRoomStatus(this.fetcher, previous)
+              let result = await readMpRoomStatus(this.fetcher, previous)
+              if (result.status === 'unknown' && !forcing) {
+                await new Promise(resolve => setTimeout(resolve, 3000))
+                checkAccess()
+                if (this.irc.sessionGeneration !== ircGeneration || this.oclr.sessionGeneration !== websiteGeneration)
+                  throw new RoomCreationError('make_access')
+                result = await readMpRoomStatus(this.fetcher, previous)
+              }
               checkAccess()
               const latest = this.irc.state
               this.assertCanMake(latest)
@@ -270,6 +277,7 @@ export class OclrRelay {
             }
             this.irc.createWebsiteRoom({name, requestId, reviewed: true}, () => {
               dispatched = true
+              this.local?.markWritten(command.id)
               this.creation = {id: command.id, requestId, generation: this.irc.sessionGeneration, roomId: null}
             })
             this.receipts.push({commandId: command.id, status: 'sent'})
@@ -277,7 +285,9 @@ export class OclrRelay {
             if (generation !== this.generation) return
             if (dispatched) this.creation = null
             this.receipts.push({commandId: command.id, status: dispatched ? 'unknown' : 'failed',
-              reason: dispatched ? 'reply_timeout' : error instanceof RoomCreationError ? error.reason : 'local_rejected'})
+              reason: dispatched ? 'reply_timeout' : error instanceof RoomCreationError ? error.reason : 'local_rejected',
+              ...(error instanceof RoomCreationError && error.reason === 'make_access'
+                ? this.retryUnwritten(command.id, dispatched, 'make_access') : {})})
           }
         } else if (command.forceFromCommandId || !same || irc.connection !== 'online' || command.target !== `#mp_${binding.roomId}` || this.pending) this.receipts.push({commandId: command.id, status: 'failed', reason: this.pending ? 'pending_operation' : 'target_changed'})
         else if (isBpNotice(command.text) || isScoreNotice(command.text)) {
@@ -291,10 +301,17 @@ export class OclrRelay {
             if (generation !== this.generation || !this.pairingReady() || !this.sameRoom(this.irc.state)) throw new Error('Binding changed')
             reason = 'local_rejected'
             if(this.local && !this.local.canDispatch(command.id)) throw Error('Local connection changed')
-            this.irc.relayNotice({roomId: binding.roomId, roomEpoch: binding.roomEpoch, text: command.text}, () => { dispatched = true })
+            this.irc.relayNotice({roomId: binding.roomId, roomEpoch: binding.roomEpoch, text: command.text}, () => {
+              dispatched = true
+              this.local?.markWritten(command.id)
+            })
             // This is local transport evidence, never a Bancho room-effect confirmation.
             this.receipts.push({commandId: command.id, status: 'notified'})
-          } catch { if (generation === this.generation) this.receipts.push({commandId: command.id, status: dispatched ? 'unknown' : 'failed', reason: dispatched ? 'reply_timeout' : reason}) }
+          } catch {
+            if (generation === this.generation) this.receipts.push({commandId: command.id,
+              status: dispatched ? 'unknown' : 'failed', reason: dispatched ? 'reply_timeout' : reason,
+              ...this.retryUnwritten(command.id, dispatched, reason)})
+          }
         }
         else {
           let reason: FailureReason = 'invalid_command'
@@ -314,7 +331,13 @@ export class OclrRelay {
               this.pending = {id: command.id, text, after: this.irc.state.messages.at(-1)?.id ?? 0, deadline: performance.now() + 15000}
             })
             this.receipts.push({commandId: command.id, status: 'sent'})
-          } catch { if (generation !== this.generation) return; const status = this.pending ? 'unknown' : 'failed'; this.pending = null; this.receipts.push({commandId: command.id, status, reason: status === 'unknown' ? 'reply_timeout' : reason}) }
+          } catch {
+            if (generation !== this.generation) return
+            const dispatched = this.pending !== null
+            this.pending = null
+            this.receipts.push({commandId: command.id, status: dispatched ? 'unknown' : 'failed',
+              reason: dispatched ? 'reply_timeout' : reason, ...this.retryUnwritten(command.id, dispatched, reason)})
+          }
         }
       }
       if (!same) { await this.stop(); return }
@@ -324,6 +347,13 @@ export class OclrRelay {
       this.running = false
       if (generation === this.generation && this.binding) this.timer = setTimeout(() => void this.tick(), 1000)
     }
+  }
+  private retryUnwritten(commandId: string, dispatched: boolean, reason: FailureReason): {retryable?: true} {
+    if (dispatched || !this.local || !this.sameRoom(this.irc.state) ||
+        !this.local.canRetryUnwritten(commandId, reason === 'room_checks')) return {}
+    // The bridge issues a new lease for this same ID only on this pre-write signal.
+    this.consumed.delete(commandId)
+    return {retryable: true}
   }
   private async waitForRoom(target: {roomId: number; roomEpoch: number}, generation: number, command?: string) {
     const started = performance.now()
