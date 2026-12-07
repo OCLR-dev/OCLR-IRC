@@ -1,5 +1,12 @@
 // Application-authored text only. Interpolation values and external content remain literal.
 export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
+  "匯出 {{v0}} 日誌": {"zh-Hans":"导出 {{v0}} 日志","en":"Export history for {{v0}}"},
+  "匯出本帳號日誌": {"zh-Hans":"导出本帐号日志","en":"Export account history"},
+  "共 {{v0}} 則": {"zh-Hans":"共 {{v0}} 条","en":"{{v0}} entries"},
+  "全部記錄": {"zh-Hans":"全部记录","en":"All entries"},
+  "點擊上方「讀取歷史」載入本帳號已保存的加密聊天記錄。": {"zh-Hans":"点击上方「读取历史」加载本帐号已保存的加密聊天记录。","en":"Click \"Read history\" above to load saved encrypted chat logs for this account."},
+  "目前範圍沒有聊天記錄。": {"zh-Hans":"当前范围没有聊天记录。","en":"No chat logs in this scope."},
+  "目前沒有房內操作記錄。": {"zh-Hans":"当前没有房内操作记录。","en":"No room operation records yet."},
   "資訊": {"zh-Hans":"信息","en":"Info"},
   "從上方加入既有房間或建立新的比賽房間。": {"zh-Hans":"从上方加入已有房间或新建比赛房间。","en":"Join an existing room or create a new match room above."},
   "從指派場次中選擇一場對局，檢視房間設定、名單、圖池與指令預覽。": {"zh-Hans":"从指派场次中选择一场对局，查看房间设置、名单、图池与指令预览。","en":"Select an assigned match to view room settings, rosters, mappool, and command previews."},

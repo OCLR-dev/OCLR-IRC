@@ -55,8 +55,8 @@ function UpdateSettings({ platform }: { platform: string }) {
     {state?.mode === 'windows' && <p>{tr('新版會在背景下載，並在你選擇重新啟動後安裝。')}</p>}
     {platform === 'win32' && state?.mode === 'manual' && <p>{tr('請使用 GitHub 下載頁的 Windows 安裝程式，即可在程式內更新。')}</p>}
     <div className="about-links">
-      {status === 'ready' ? <Button variant="primary" onPress={() => void run('install')}>{tr('重新啟動並安裝')}</Button>
-        : canDownload ? <Button variant="primary" onPress={() => void run('download')}>{tr(state?.retryDownload ? '重新下載更新' : '下載更新')}</Button>
+      {status === 'ready' ? <Button variant="primary" className="primary-button" onPress={() => void run('install')}>{tr('重新啟動並安裝')}</Button>
+        : canDownload ? <Button variant="primary" className="primary-button" onPress={() => void run('download')}>{tr(state?.retryDownload ? '重新下載更新' : '下載更新')}</Button>
         : <Button variant="secondary" isDisabled={!state || busy} onPress={() => void run('check')}>{tr('檢查更新')}</Button>}
       <Button variant="ghost" isDisabled={!updates} onPress={() => void run('openReleases')}>{tr('GitHub 下載頁')} ↗</Button>
     </div>
@@ -99,7 +99,7 @@ function NetworkSettings({ proxy, disabled, save }: { proxy: NetworkProxy; disab
           <Label>{tr('連接埠')}</Label><Input inputMode="numeric" autoComplete="off" maxLength={5} />
         </TextField>
       </div>}
-      <div><Button type="submit" variant="primary" isDisabled={disabled}>{tr('儲存代理設定')}</Button></div>
+      <div><Button type="submit" variant="primary" className="primary-button" isDisabled={disabled}>{tr('儲存代理設定')}</Button></div>
       {feedback === 'invalid' && <div className="error-message" role="alert">{tr('請輸入有效的代理主機和連接埠（1–65535）。')}</div>}
       {feedback === 'saved' && <div role="status">{tr('代理設定已儲存。')}</div>}
     </form>
@@ -136,73 +136,85 @@ export function SettingsView({ settings, onChange, tab, onTabChange }: { setting
         <Tabs.Tab id="about">{tr('關於')}<Tabs.Indicator /></Tabs.Tab>
       </Tabs.List></Tabs.ListContainer>
       <Tabs.Panel id="general">
-        <section className="settings-section"><h2>OCLR</h2>
-          <WorkspaceCheckbox name="autoRefreshOclr" selected={settings.preferences.autoRefreshOclr} disabled={busy || !window.oclr} onChange={value => void save({ autoRefreshOclr: value })}>{tr('自動更新 OCLR 網站資料')}</WorkspaceCheckbox>
-          <p>{tr('在背景更新場次與裁判面板；關閉後可手動重新整理。')}</p>
-        </section>
-        <section className="settings-section"><h2>{tr('IRC 登入')}</h2>
-          <WorkspaceCheckbox name="restoreIrcLogin" selected={settings.preferences.restoreIrcLogin} disabled={busy || !window.oclr || !settings.secureStorageAvailable && !settings.preferences.restoreIrcLogin} onChange={value => void save({ restoreIrcLogin: value })}>{tr('啟動時恢復上次 IRC 登入')}</WorkspaceCheckbox>
-          <p>{tr(settings.secureStorageAvailable ? '使用系統安全儲存保存登入；手動登出後不會自動連線。' : '系統安全儲存不可用，將使用手動登入。')}</p>
-        </section>
-        <section className="settings-section"><h2>{tr('視窗行為')}</h2>
-          <WorkspaceCheckbox name="closeToBackground" selected={settings.preferences.closeToBackground} disabled={busy || !window.oclr} onChange={value => void save({ closeToBackground: value })}>{tr('關閉視窗後在背景執行')}</WorkspaceCheckbox>
-          <p>{tr('保留連線，可從系統匣、Dock 或工作列重新開啟。')}</p>
-        </section>
-        <section className="settings-section"><h2>{tr('桌面通知')}</h2>
-          <div className="notification-settings">
-            <WorkspaceCheckbox name="notifyPlayersReady" selected={settings.preferences.notifyPlayersReady} disabled={busy || !window.oclr} onChange={value => void save({ notifyPlayersReady: value })}>{tr('全員就緒')}</WorkspaceCheckbox>
-            <WorkspaceCheckbox name="notifyMatchStarted" selected={settings.preferences.notifyMatchStarted} disabled={busy || !window.oclr} onChange={value => void save({ notifyMatchStarted: value })}>{tr('比賽開始')}</WorkspaceCheckbox>
-            <WorkspaceCheckbox name="notifyMatchFinished" selected={settings.preferences.notifyMatchFinished} disabled={busy || !window.oclr} onChange={value => void save({ notifyMatchFinished: value })}>{tr('譜面結束')}</WorkspaceCheckbox>
-            <WorkspaceCheckbox name="notifyOnlyInBackground" selected={settings.preferences.notifyOnlyInBackground} disabled={busy || !window.oclr} onChange={value => void save({ notifyOnlyInBackground: value })}>{tr('僅在背景時通知')}</WorkspaceCheckbox>
+        <div className="settings-stack">
+          <div className="settings-grid-two">
+            <section className="settings-section"><h2>OCLR</h2>
+              <WorkspaceCheckbox name="autoRefreshOclr" selected={settings.preferences.autoRefreshOclr} disabled={busy || !window.oclr} onChange={value => void save({ autoRefreshOclr: value })}>{tr('自動更新 OCLR 網站資料')}</WorkspaceCheckbox>
+              <p>{tr('在背景更新場次與裁判面板；關閉後可手動重新整理。')}</p>
+            </section>
+            <section className="settings-section"><h2>{tr('IRC 登入')}</h2>
+              <WorkspaceCheckbox name="restoreIrcLogin" selected={settings.preferences.restoreIrcLogin} disabled={busy || !window.oclr || !settings.secureStorageAvailable && !settings.preferences.restoreIrcLogin} onChange={value => void save({ restoreIrcLogin: value })}>{tr('啟動時恢復上次 IRC 登入')}</WorkspaceCheckbox>
+              <p>{tr(settings.secureStorageAvailable ? '使用系統安全儲存保存登入；手動登出後不會自動連線。' : '系統安全儲存不可用，將使用手動登入。')}</p>
+            </section>
+            <section className="settings-section"><h2>{tr('視窗行為')}</h2>
+              <WorkspaceCheckbox name="closeToBackground" selected={settings.preferences.closeToBackground} disabled={busy || !window.oclr} onChange={value => void save({ closeToBackground: value })}>{tr('關閉視窗後在背景執行')}</WorkspaceCheckbox>
+              <p>{tr('保留連線，可從系統匣、Dock 或工作列重新開啟。')}</p>
+            </section>
+            <section className="settings-section"><h2>{tr('語言')}</h2>
+              <WorkspaceSelect className="language-select" label={tr('介面語言')} value={settings.preferences.language} disabled={busy || !window.oclr} onChange={value => void save({ language: value as LanguagePreference })} options={[
+                { value: 'system', label: tr('跟隨系統') }, { value: 'zh-Hans', label: '简体中文' }, { value: 'zh-Hant', label: '繁體中文' }, { value: 'en', label: 'English' }
+              ]} />
+            </section>
           </div>
-        </section>
-        <section className="settings-section"><h2>{tr('語言')}</h2>
-          <WorkspaceSelect className="language-select" label={tr('介面語言')} value={settings.preferences.language} disabled={busy || !window.oclr} onChange={value => void save({ language: value as LanguagePreference })} options={[
-            { value: 'system', label: tr('跟隨系統') }, { value: 'zh-Hans', label: '简体中文' }, { value: 'zh-Hant', label: '繁體中文' }, { value: 'en', label: 'English' }
-          ]} />
-        </section>
-        <section className="settings-section chat-font-settings">
-          <div><h2>{tr('聊天字號')}</h2>
-            <WorkspaceSelect className="chat-font-size-select" label={tr('聊天字號')} value={String(settings.preferences.chatFontSize)} disabled={busy || !window.oclr} onChange={value => {
-              const chatFontSize = CHAT_FONT_SIZES.find(size => size === Number(value))
-              if (chatFontSize !== undefined) void save({ chatFontSize })
-            }} options={CHAT_FONT_SIZES.map(size => ({ value: String(size), label: `${size} px` }))} />
+          <section className="settings-section"><h2>{tr('桌面通知')}</h2>
+            <div className="notification-settings">
+              <WorkspaceCheckbox name="notifyPlayersReady" selected={settings.preferences.notifyPlayersReady} disabled={busy || !window.oclr} onChange={value => void save({ notifyPlayersReady: value })}>{tr('全員就緒')}</WorkspaceCheckbox>
+              <WorkspaceCheckbox name="notifyMatchStarted" selected={settings.preferences.notifyMatchStarted} disabled={busy || !window.oclr} onChange={value => void save({ notifyMatchStarted: value })}>{tr('比賽開始')}</WorkspaceCheckbox>
+              <WorkspaceCheckbox name="notifyMatchFinished" selected={settings.preferences.notifyMatchFinished} disabled={busy || !window.oclr} onChange={value => void save({ notifyMatchFinished: value })}>{tr('譜面結束')}</WorkspaceCheckbox>
+              <WorkspaceCheckbox name="notifyOnlyInBackground" selected={settings.preferences.notifyOnlyInBackground} disabled={busy || !window.oclr} onChange={value => void save({ notifyOnlyInBackground: value })}>{tr('僅在背景時通知')}</WorkspaceCheckbox>
+            </div>
+          </section>
+          <section className="settings-section chat-font-settings">
+            <div><h2>{tr('聊天字號')}</h2>
+              <WorkspaceSelect className="chat-font-size-select" label={tr('聊天字號')} value={String(settings.preferences.chatFontSize)} disabled={busy || !window.oclr} onChange={value => {
+                const chatFontSize = CHAT_FONT_SIZES.find(size => size === Number(value))
+                if (chatFontSize !== undefined) void save({ chatFontSize })
+              }} options={CHAT_FONT_SIZES.map(size => ({ value: String(size), label: `${size} px` }))} />
+            </div>
+            <div><h2>{tr('聊天字型')}</h2>
+              <WorkspaceSelect className="chat-font-family-select" label={tr('聊天字型')} value={settings.preferences.chatFontFamily} disabled={busy || !window.oclr} onChange={value => {
+                const chatFontFamily = CHAT_FONT_FAMILIES.find(font => font === value)
+                if (chatFontFamily !== undefined) void save({ chatFontFamily })
+              }} options={CHAT_FONT_FAMILIES.map(value => ({ value, label: chatFontLabels[value] }))} />
+            </div>
+            <div><h2>{tr('聊天時間戳')}</h2>
+              <WorkspaceSelect className="chat-timestamp-select" label={tr('聊天時間戳')} value={settings.preferences.chatTimestamp} disabled={busy || !window.oclr} onChange={value => {
+                const chatTimestamp = CHAT_TIMESTAMPS.find(mode => mode === value)
+                if (chatTimestamp !== undefined) void save({ chatTimestamp })
+              }} options={CHAT_TIMESTAMPS.map(value => ({ value, label: timestampLabels[value] }))} />
+            </div>
+          </section>
+          <div className="settings-grid-two">
+            <section className="settings-section"><h2>{tr('傳送快捷鍵')}</h2>
+              <WorkspaceSelect className="chat-send-shortcut-select" label={tr('傳送快捷鍵')} value={settings.preferences.chatSendShortcut} disabled={busy || !window.oclr} onChange={value => {
+                const chatSendShortcut = CHAT_SEND_SHORTCUTS.find(shortcut => shortcut === value)
+                if (chatSendShortcut !== undefined) void save({ chatSendShortcut })
+              }} options={[
+                { value: 'enter', label: 'Enter' },
+                { value: 'modifier-enter', label: modifiedEnterLabel(settings.platform) }
+              ]} />
+            </section>
+            <section className="settings-section settings-section-centered"><h2>BanchoBot</h2>
+              <WorkspaceCheckbox name="foldBanchoQueries" selected={settings.preferences.foldBanchoQueries} disabled={busy || !window.oclr} onChange={value => void save({ foldBanchoQueries: value })}>{tr('摺疊 BanchoBot 查詢回覆')}</WorkspaceCheckbox>
+            </section>
           </div>
-          <div><h2>{tr('聊天字型')}</h2>
-            <WorkspaceSelect className="chat-font-family-select" label={tr('聊天字型')} value={settings.preferences.chatFontFamily} disabled={busy || !window.oclr} onChange={value => {
-              const chatFontFamily = CHAT_FONT_FAMILIES.find(font => font === value)
-              if (chatFontFamily !== undefined) void save({ chatFontFamily })
-            }} options={CHAT_FONT_FAMILIES.map(value => ({ value, label: chatFontLabels[value] }))} />
-          </div>
-          <div><h2>{tr('聊天時間戳')}</h2>
-            <WorkspaceSelect className="chat-timestamp-select" label={tr('聊天時間戳')} value={settings.preferences.chatTimestamp} disabled={busy || !window.oclr} onChange={value => {
-              const chatTimestamp = CHAT_TIMESTAMPS.find(mode => mode === value)
-              if (chatTimestamp !== undefined) void save({ chatTimestamp })
-            }} options={CHAT_TIMESTAMPS.map(value => ({ value, label: timestampLabels[value] }))} />
-          </div>
-        </section>
-        <section className="settings-section"><h2>{tr('傳送快捷鍵')}</h2>
-          <WorkspaceSelect className="chat-send-shortcut-select" label={tr('傳送快捷鍵')} value={settings.preferences.chatSendShortcut} disabled={busy || !window.oclr} onChange={value => {
-            const chatSendShortcut = CHAT_SEND_SHORTCUTS.find(shortcut => shortcut === value)
-            if (chatSendShortcut !== undefined) void save({ chatSendShortcut })
-          }} options={[
-            { value: 'enter', label: 'Enter' },
-            { value: 'modifier-enter', label: modifiedEnterLabel(settings.platform) }
-          ]} />
-        </section>
-        <section className="settings-section">
-          <WorkspaceCheckbox name="foldBanchoQueries" selected={settings.preferences.foldBanchoQueries} disabled={busy || !window.oclr} onChange={value => void save({ foldBanchoQueries: value })}>{tr('摺疊 BanchoBot 查詢回覆')}</WorkspaceCheckbox>
-        </section>
+        </div>
       </Tabs.Panel>
       <Tabs.Panel id="network">
-        <NetworkSettings proxy={settings.preferences.networkProxy} disabled={busy || !window.oclr} save={networkProxy => save({ networkProxy })} />
+        <div className="settings-stack">
+          <NetworkSettings proxy={settings.preferences.networkProxy} disabled={busy || !window.oclr} save={networkProxy => save({ networkProxy })} />
+        </div>
       </Tabs.Panel>
       <Tabs.Panel id="about">
-        <section className="settings-section about-app"><BrandIcon /><div><h2>OCLR IRC</h2><p>{tr('OCLR 賽事裁判用 IRC 客戶端')}</p></div></section>
-        <UpdateSettings platform={settings.platform} />
-        <dl className="about-details"><div><dt>{tr('版本')}</dt><dd>{settings.version}</dd></div><div><dt>{tr('作業系統')}</dt><dd>{({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' })[settings.platform as 'darwin' | 'win32' | 'linux'] ?? settings.platform}</dd></div><div><dt>{tr('授權')}</dt><dd>MIT</dd></div></dl>
-        <div className="about-links"><Button variant="secondary" onPress={() => void open('repository')}>{tr('專案網站')} ↗</Button><Button variant="ghost" onPress={() => void open('license')}>{tr('開源授權')} ↗</Button><Button variant="ghost" onPress={() => void open('notices')}>{tr('第三方聲明')} ↗</Button></div>
-        <p className="about-stack">Electron · React · HeroUI · i18next</p>
+        <div className="settings-stack">
+          <section className="settings-section about-app"><BrandIcon /><div><div className="about-app-title"><h2>OCLR IRC</h2><span className="about-version-pill">v{settings.version}</span></div><p>{tr('OCLR 賽事裁判用 IRC 客戶端')}</p></div></section>
+          <UpdateSettings platform={settings.platform} />
+          <section className="settings-section about-meta-card">
+            <dl className="about-details"><div><dt>{tr('版本')}</dt><dd className="mono">{settings.version}</dd></div><div><dt>{tr('作業系統')}</dt><dd>{({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' })[settings.platform as 'darwin' | 'win32' | 'linux'] ?? settings.platform}</dd></div><div><dt>{tr('授權')}</dt><dd>MIT</dd></div></dl>
+            <div className="about-links"><Button variant="secondary" onPress={() => void open('repository')}>{tr('專案網站')} ↗</Button><Button variant="ghost" onPress={() => void open('license')}>{tr('開源授權')} ↗</Button><Button variant="ghost" onPress={() => void open('notices')}>{tr('第三方聲明')} ↗</Button></div>
+            <p className="about-stack">Electron · React · HeroUI · i18next</p>
+          </section>
+        </div>
       </Tabs.Panel>
     </Tabs>
     {error && <p role="alert" className="error-message">{tr(error)}</p>}
