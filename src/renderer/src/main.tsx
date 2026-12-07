@@ -124,9 +124,10 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
   }
   async function logout() { setPassword(''); setRemember(false); setCreateOpen(false); setJoinMode(null); setFormError(null); setPage('workbench'); await window.oclr?.logout(); if (window.oclr) setSaved(await window.oclr.credentialStatus()) }
   const error = formError || state.error || state.credentialError
+  const ircStatusTone = online ? 'online' : connecting ? 'connecting' : state.connection === 'error' ? 'error' : 'offline'
   const ircAccount = <section className="login-section">
-            <div className="workbench-account-heading"><h2>osu! IRC</h2><span className="oclr-hint">{tr(statusText[state.connection])}</span></div>
-            {online ? <div className="connected-panel"><AccountAvatar username={state.username} /><h3>{state.username}</h3><Button className="primary-button" onPress={() => setPage('room')}>{tr("開啟 IRC 聊天")}<Icon name="arrow" /></Button></div> : <form onSubmit={login} className="login-form">
+            <div className="workbench-account-heading"><h2>osu! IRC</h2><span className={`workbench-status-badge status-${ircStatusTone}`}><span className="status-badge-dot" aria-hidden="true" />{tr(statusText[state.connection])}</span></div>
+            {online ? <div className="connected-panel"><AccountAvatar username={state.username} /><div className="connected-identity"><h3>{state.username}</h3><span className="connected-subtitle">osu! Bancho</span></div><Button className="primary-button" onPress={() => setPage('room')}>{tr("開啟 IRC 聊天")}<Icon name="arrow" /></Button></div> : <form onSubmit={login} className="login-form">
               <TextField name="username" value={username} onChange={setUsername} isRequired isDisabled={connecting || busy} className="field">
                 <Label>{tr("osu! 使用者名稱")}</Label><Input placeholder={tr("你的 osu! 名稱")} autoComplete="username" maxLength={32} /><FieldError />
               </TextField>
@@ -161,14 +162,14 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
     <div className="workspace">
       {state.connection !== 'online' && state.username && <div className="reconnect-notice" role="status">{tr(statusText[state.connection])}{state.retryAttempt > 0 && tr(" · 第 {{v0}}/5 次重試", { v0: state.retryAttempt })}{state.retryAt && tr(" · {{v0}} 重試", { v0: new Date(state.retryAt).toLocaleTimeString(uiLocale()) })}{state.connection === 'error' && <RefreshButton label={tr("重新連線")} onPress={() => { void window.oclr?.retry().then(result => { if (!result.ok) setFormError(result.error || '重試失敗') }).catch(() => setFormError('桌面服務無法回應。')) }} />}<LogoutButton label={tr("停止並登出")} onPress={() => void logout()} /></div>}
       <main>
-        {roomRequest && roomRequest.status !== 'joined' && <section className="oclr-session" aria-label={tr("重新加入房間")}>
+        {roomRequest && roomRequest.status !== 'joined' && <section className="oclr-session workbench-banner" aria-label={tr("重新加入房間")}>
           <div><strong>#{`mp_${roomRequest.roomId}`}</strong><span role="status">{roomRequest.status === 'pending' ? tr("請先登入 osu! IRC。") : roomRequest.status === 'error' ? tr("未能加入房間。") : tr("正在加入房間…")}</span></div>
           {roomRequest.status === 'error' && <RefreshButton label={tr("重新加入房間")} onPress={() => void window.oclr?.websiteRoomJoin.retry(roomRequest.requestId).catch(() => setFormError('桌面服務無法回應。'))} />}
           <Button variant="ghost" onPress={() => void window.oclr?.websiteRoomJoin.clear()}>{tr("關閉")}</Button>
         </section>}
-        {launch && page === 'workbench' && <section className="oclr-session" aria-label={tr("網站連接請求")}>
+        {launch && page === 'workbench' && <section className="oclr-session workbench-banner" aria-label={tr("網站連接請求")}>
           <div><strong>{tr("網站連接請求")}</strong><span>{launch.fixtureId}</span><span role="status">{launch.status === 'ready' ? tr("場次已帶入，請啟用網站 IRC。") : launch.status === 'error' ? tr("無法帶入場次，請確認授權與本人指派後重試。") : launch.status === 'authorizing' ? tr("請在瀏覽器完成 OCLR 授權。") : launch.status === 'loading' ? tr("正在讀取場次…") : tr("請登入 IRC，再繼續連接此場次。")}</span></div>
-          {!['loading', 'authorizing', 'ready'].includes(launch.status) && <Button onPress={() => { if (!online) setPage('workbench'); else { setPage('workbench'); void window.oclr?.websiteLaunch.continue(launch.requestId).catch(() => setFormError('桌面服務無法回應。')) } }}>{online ? tr("繼續連接") : tr("連接 osu! IRC")}</Button>}
+          {!['loading', 'authorizing', 'ready'].includes(launch.status) && <Button className="primary-button" onPress={() => { if (!online) setPage('workbench'); else { setPage('workbench'); void window.oclr?.websiteLaunch.continue(launch.requestId).catch(() => setFormError('桌面服務無法回應。')) } }}>{online ? tr("繼續連接") : tr("連接 osu! IRC")}</Button>}
           <Button variant="ghost" onPress={() => void window.oclr?.websiteLaunch.clear()}>{tr("關閉")}</Button>
         </section>}
         <Modal isOpen={joinMode !== null} onOpenChange={open => { if (!open) setJoinMode(null) }}>
