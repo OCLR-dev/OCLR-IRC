@@ -1,6 +1,7 @@
 import { chatLines, chatBytes, MAX_CHAT_DRAFT } from '../../shared/chat'
 import { classifyChatMessage, COMMAND_LEGEND, commandSourceLabel, deriveCommandFlowStatus } from '../../shared/chat-command-highlight'
 import { tr, uiLocale } from './i18n'
+import { Icon } from './icons'
 import { MESSAGE_TEMPLATES, messageTemplate } from '../../shared/referee-tools'
 import { WorkspaceSelect } from './controls'
 import React, { useEffect, useRef, useState } from 'react'
@@ -60,7 +61,7 @@ export function MessageList({ state, timestamp, foldQueryReplies, onError }: { s
       if (!result?.ok) onError(result?.error || '無法開啟此連結。')
     } catch { onError('無法開啟此連結。') }
   }
-  if (!state.messages.length) return <div className="message-area empty-state"><h2>{tr("連接你的比賽房間")}</h2></div>
+  if (!state.messages.length) return <div className="message-area empty-state chat-empty-state"><div className="empty-icon" aria-hidden="true"><Icon name="room" /></div><h2>{tr("連接你的比賽房間")}</h2><p>{tr("從上方加入既有房間或建立新的比賽房間。")}</p></div>
   const timeFormat = timestamp === 'hidden' ? null : new Intl.DateTimeFormat(uiLocale(), {
     hour12: false, hour: '2-digit', minute: '2-digit', ...(timestamp === 'seconds' ? { second: '2-digit' } : {})
   })
@@ -75,7 +76,8 @@ export function MessageList({ state, timestamp, foldQueryReplies, onError }: { s
     const highlight = classifyChatMessage(message)
     const sourceLabel = highlight ? commandSourceLabel(message.source) : null
     const content = <Linkify options={{ validate: { email: false, url: (value: string) => !/^(?!https?:)[a-z][a-z\d+.-]*:/i.test(value) }, attributes: { onClick: openLink, onAuxClick: (event: React.MouseEvent) => event.preventDefault() } }}>{message.kind === 'system' ? tr(message.text) : message.text}</Linkify>
-    return <div className={`message-row ${message.kind}${highlight ? ` has-command-highlight command-row--${highlight.category}` : ''}`} key={message.id}>
+    const botSender = message.kind === 'bot' || message.sender.toLowerCase() === 'banchobot'
+    return <div className={`message-row ${message.kind}${botSender ? ' bot-sender' : ''}${highlight ? ` has-command-highlight command-row--${highlight.category}` : ''}`} key={message.id}>
       {renderTime(message)}
       <span className="message-sender" title={message.kind === 'system' ? tr(message.sender) : message.sender}>{message.kind === 'system' ? tr(message.sender) : message.sender}</span>
       <span className={`message-text${highlight ? ' message-text--command' : ''}`}>
@@ -141,6 +143,21 @@ export function Composer({ state, sendShortcut, platform, onError }: { state: Sn
   const [sending, setSending] = useState(false)
   const locked = useRef(false)
   const composing = useRef(false)
+  const templatesRef = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const closeOutside = (event: MouseEvent) => {
+      if (templatesRef.current?.open && event.target instanceof Node && !templatesRef.current.contains(event.target)) {
+        const popover = (event.target as Element).closest?.('.select__popover, [role="listbox"]')
+        if (!popover) templatesRef.current.open = false
+      }
+    }
+    const closeEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && templatesRef.current?.open) templatesRef.current.open = false
+    }
+    document.addEventListener('mousedown', closeOutside)
+    document.addEventListener('keydown', closeEsc)
+    return () => { document.removeEventListener('mousedown', closeOutside); document.removeEventListener('keydown', closeEsc) }
+  }, [])
   const room = state.room
   const available = state.connection === 'online' && room?.joined && !(room.kind === 'private' && room.channel.toLowerCase() === 'banchobot')
   const bytes = Math.max(0, ...draft.replace(/\r\n?/g, '\n').split('\n').map(line => chatBytes(line, room?.channel || '')))
@@ -159,18 +176,25 @@ export function Composer({ state, sendShortcut, platform, onError }: { state: Sn
     finally { locked.current = false; setSending(false) }
   }
   return <form className="composer" onSubmit={submit}>
-    {room?.kind === 'match' && <details className="composer-templates"><summary>{tr("常用訊息")}</summary><div>
-      <WorkspaceSelect label={tr("常用訊息")} value={template} onChange={setTemplate} disabled={!available || sending} options={MESSAGE_TEMPLATES.map(({ value, label }) => ({ value, label: tr(label) }))} />
-      <Button type="button" size="sm" variant="secondary" isDisabled={!available || sending} onPress={() => {
-        try {
-          const text = [draft, messageTemplate(template, room.channel)].filter(Boolean).join(' ')
-          chatLines(text, room.channel)
-          setDraft(text); onError(null)
-        } catch { onError('無法插入常用訊息。') }
-      }}>{tr("插入草稿")}</Button>
-    </div></details>}
-
-    <div className="composer-controls"><TextField aria-label={tr("房間聊天訊息")} value={draft} onChange={setDraft} isDisabled={!available || sending} className="chat-field">
+    <div className="composer-controls">
+      {room?.kind === 'match' && <details ref={templatesRef} className="composer-templates">
+        <summary title={tr("常用訊息")} aria-label={tr("常用訊息")}><Icon name="document" /></summary>
+        <div className="composer-templates-popover">
+          <span className="composer-templates-title">{tr("常用訊息")}</span>
+          <div className="composer-templates-row">
+            <WorkspaceSelect label={tr("常用訊息")} value={template} onChange={setTemplate} disabled={!available || sending} options={MESSAGE_TEMPLATES.map(({ value, label }) => ({ value, label: tr(label) }))} />
+            <Button type="button" size="sm" variant="secondary" isDisabled={!available || sending} onPress={() => {
+              try {
+                const text = [draft, messageTemplate(template, room.channel)].filter(Boolean).join(' ')
+                chatLines(text, room.channel)
+                setDraft(text); onError(null)
+                if (templatesRef.current) templatesRef.current.open = false
+              } catch { onError('無法插入常用訊息。') }
+            }}>{tr("插入草稿")}</Button>
+          </div>
+        </div>
+      </details>}
+      <TextField aria-label={tr("房間聊天訊息")} value={draft} onChange={setDraft} isDisabled={!available || sending} className="chat-field">
       <TextArea name="chat" rows={Math.min(4, draft.split('\n').length)} placeholder={available ? tr("傳送至 {{v0}}", { v0: room.channel }) : room?.kind === 'private' && room.channel.toLowerCase() === 'banchobot' ? tr("BanchoBot 私訊僅供讀取") : tr("加入房間後即可聊天")} maxLength={MAX_CHAT_DRAFT} autoComplete="off"
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
@@ -188,9 +212,9 @@ export function Composer({ state, sendShortcut, platform, onError }: { state: Sn
           event.preventDefault()
           if (!event.repeat) event.currentTarget.form?.requestSubmit()
         }} />
-    </TextField><Button type="submit" className="primary-button" isDisabled={!available || sending || !draft.trim() || Boolean(validation) || bytes > 510}>{sending ? tr("傳送中…") : tr("傳送")}</Button></div>
+    </TextField><Button type="submit" className="primary-button composer-send-button" isDisabled={!available || sending || !draft.trim() || Boolean(validation) || bytes > 510}>{sending ? tr("傳送中…") : tr("傳送")}</Button></div>
     <div className="composer-help"><span>{validation ? tr(validation) : sendShortcut === 'enter'
       ? tr("Enter 傳送 · Shift+Enter 換行")
-      : tr("{{v0}} 傳送 · Enter 換行", { v0: modifiedEnterLabel(platform) })}</span><span className={bytes > 510 ? 'over-limit' : ''}>{bytes} / 510 bytes</span></div>
+      : tr("{{v0}} 傳送 · Enter 換行", { v0: modifiedEnterLabel(platform) })}</span><span className={bytes > 510 ? 'over-limit' : bytes > 420 ? 'near-limit' : ''}>{bytes} / 510 bytes</span></div>
   </form>
 }
