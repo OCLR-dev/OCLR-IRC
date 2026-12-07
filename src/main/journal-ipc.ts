@@ -76,7 +76,7 @@ export function registerJournal(journal: EncryptedJournal | null, irc: IrcSessio
         let entries = await journal.read(room, visible)
         if (expectedGeneration !== generation || journal.status !== 'saving') throw new Error('Unavailable')
         if (operation === 'read') return { ok: true, entries }
-        const result = await dialog.showSaveDialog({ title: room ? localize(locale(), '匯出 {{v0}} 日誌（最多 1,000 則）', { v0: room }) : localize(locale(), '匯出本帳號日誌（最多 1,000 則）'), defaultPath: 'oclr-irc-history.json', filters: [{ name: 'JSON', extensions: ['json'] }] })
+        const result = await dialog.showSaveDialog({ title: room ? localize(locale(), '匯出 {{v0}} 日誌', { v0: room }) : localize(locale(), '匯出本帳號日誌'), defaultPath: 'oclr-irc-history.json', filters: [{ name: 'JSON', extensions: ['json'] }] })
         if (result.canceled || !result.filePath) return { ok: true, cancelled: true }
         if (expectedGeneration !== generation) throw new Error('Session changed')
         // Re-read after the dialog: deletion/disable/expiry while it was open must win.

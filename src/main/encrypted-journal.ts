@@ -144,12 +144,11 @@ export class EncryptedJournal {
         if (!this.key || !this.account || !this.enabled) return []
         const events: JournalEntry[] = []
         const target = room === undefined ? undefined : normalize(room)
-        for (const row of this.db.prepare('SELECT time,payload FROM journal_events WHERE account=? ORDER BY id DESC').iterate(this.account)) {
+        for (const row of this.db.prepare('SELECT time,payload FROM journal_events WHERE account=? ORDER BY id ASC').iterate(this.account)) {
           const event = this.decode(row)
           if ((target === undefined || normalize(event.room) === target) && include(event)) events.push({ time: event.time, room: event.room, text: event.text })
-          if (events.length === 1000) break
         }
-        return events.reverse()
+        return events
       } catch { this.clearKey(); this.status = 'failed'; return [] }
     })
   }
