@@ -36,11 +36,13 @@ export function MatchStatus({ room }: { room: Room }) {
   const stage = room.stage ? stageLabel(room.stage) : null
   const duration = room.duration?.beatmapId === beatmap?.id ? room.duration?.milliseconds ?? null : null
   const remaining = remainingMatchSeconds(duration, elapsed, mods)
-  return <section className="match-status" aria-label={tr("比賽狀態")}>
-    <div><strong>{playing ? tr("進行中 · In progress") : stage ?? (room.phase === 'idle' ? tr("比賽未進行") : tr("比賽狀態待核對"))}</strong>
+  const slotCategory = slot ? slot.replace(/\d+$/, '').toUpperCase() : undefined
+  const modsState = mods == null ? 'unknown' : mods.length ? 'active' : 'nomod'
+  return <section className="match-status" data-phase={playing ? 'playing' : room.phase} aria-label={tr("比賽狀態")}>
+    <div className="match-status-primary"><strong className="match-stage-heading"><span className="match-status-dot" aria-hidden="true" />{playing ? tr("進行中 · In progress") : stage ?? (room.phase === 'idle' ? tr("比賽未進行") : tr("比賽狀態待核對"))}</strong>
       {playing && elapsed !== null && <time>{remaining === null ? tr("已進行 {{v0}}:{{v1}} · 剩餘未知", { v0: Math.floor(elapsed / 60), v1: String(elapsed % 60).padStart(2, '0') }) : tr("剩餘約 {{v0}}:{{v1}}", { v0: Math.floor(remaining / 60), v1: String(remaining % 60).padStart(2, '0') })}</time>}</div>
-    {playing && stage && <div><span>{stage}</span></div>}
+    {playing && stage && <div className="match-status-substage"><span>{stage}</span></div>}
     {(room.timer || room.startCountdown) && <div className="countdown-status" role="status">{room.timer && <span>{tr("一般計時 ·")}{tr(countdownLabel(room.timer, now))}</span>}{room.startCountdown && <span>{tr("開賽倒數 ·")}{tr(countdownLabel(room.startCountdown, now))}</span>}</div>}
-    <div><span>{slot && <><b>{slot}</b> · </>}{beatmap?.title ?? tr("歌曲尚未確認")}</span><Chip size="sm" className="mods-chip"><Chip.Label>{mods == null ? tr("Mods 未知") : mods.join(', ') || 'NoMod'}</Chip.Label></Chip></div>
+    <div className="match-status-map"><span>{slot && <><b className="match-slot-badge" data-category={slotCategory}>{slot}</b> · </>}{beatmap?.title ?? tr("歌曲尚未確認")}</span><Chip size="sm" className="mods-chip" data-mods-state={modsState}><Chip.Label>{mods == null ? tr("Mods 未知") : mods.join(', ') || 'NoMod'}</Chip.Label></Chip></div>
   </section>
 }
