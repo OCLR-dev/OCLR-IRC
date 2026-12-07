@@ -37,6 +37,10 @@
 
 網站領取命令前標記 sending，本機驗證前標記 consumed；不重送遺失回應的交換、不重複執行同一 command ID。每次僅一個待確認命令，15秒無明確回覆標記 unknown。失去同步不自動恢復命令傳送。
 
+本機 WebSocket 使用原 requestKey 或 eventId 重試交付。只要同一連線與房間仍有效，短暫失敗每三秒重試，桌面保留已受理的進度。已嘗試寫入 IRC 的指令維持原結果；未寫入的 BP 步驟可接續。等候換圖、Mods 或計時的步驟會保留最多兩分鐘接收可關聯的晚到回覆。房間或場次變動時重新檢查當前 BP。
+
+網站以 BanchoBot 的邀請回覆核對玩家名稱。JOIN 和 !mp listrefs 純逾時時可補試一次，舊房狀態不明時可補讀官方 MP 一次。開賽回覆遺失時，可使用同房、同譜面與預期時間相符的唯一官方 MP 局次補核。房間設定維持手動讀取。
+
 本機以 IRC 加入狀態、房號與裁判名單核對網站綁定及轉送。未讀取或已過期的設定無須補查。若已知 History 與房號不符，會拒絕派送。若裁判已手動發出查詢，轉送沿用既有 IRC 佇列及節流。只接受 `map/set/invite/addref/timer/start/abort/aborttimer/mods/close` 的有限語法。已知遊戲進行中或有開賽倒數時，仍阻擋會與比賽衝突的房間操作。開賽前仍由裁判核對玩家、地圖與 Mods。`addref` 的房主限制由 Bancho 執行。
 
 帶秒數的 `!mp start` 以同房 BanchoBot 的 `Match starts in …` 或 `Queued the match to start in …` 核對原要求的倒數長度。相符回覆確認倒數已排定。需要寫入賽事嘗試時，仍要等 `The match has started!` 和相符譜面證據。

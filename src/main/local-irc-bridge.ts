@@ -1,5 +1,5 @@
 import { RoomCreationError } from './room-creation-error.ts'
-import { readMpRoomStatus } from './mp-room-status.ts'
+import { readMpRoom, readMpRoomStatus } from './mp-room-status.ts'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   createServer as createHttpServer,
@@ -44,6 +44,8 @@ const action = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('sync_selection'), eventId: z.uuid() }).strict(),
+  z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('detach') }).strict(),
 ])
 const sync = z.object({
   sequence: z.number(),
@@ -57,6 +59,7 @@ const sync = z.object({
       commandId: z.uuid(),
       status: receiptStatus,
       reason: z.string().optional(),
+      retryable: z.literal(true).optional(),
     }),
   ),
 })
@@ -71,7 +74,9 @@ type Command = {
   recordError: string | null
   automation: null
   group: string | null
+  predecessor?: string
   dispatchedAt?: number
+  retryAt?: number
   awaitingMpClosure?: true
   start?: {
     pickId: string
@@ -81,6 +86,7 @@ type Command = {
     expectedRevision: number
   }
   startObserved?: true
+  startCheckAt?: number
   baseline?: string[]
   forceFromCommandId?: string
 }
@@ -135,13 +141,25 @@ function observed(
       }
       if (started && map === start.beatmapId) return true
     } else if (
-      /^!mp (?:map |mods |timer |start |abort$|aborttimer$)/.test(command.text) &&
+      /^!mp (?:map |mods |set |invite |addref |timer |start |abort$|aborttimer$)/.test(command.text) &&
       relayReply(command.text, m.text) === 'confirmed'
     )
       return true
   }
   return false
 }
+
+function replyWindow(command: Command) {
+  if (command.group) return 120000
+  return Math.max(45000, Number(/^!mp start (\d+)$/.exec(command.text)?.[1] ?? 0) * 1000 + 10000)
+}
+
+function recoverableReply(command: Command) {
+  return command.status === 'unknown' && command.recordError !== 'relay:target_changed' ||
+    command.group !== null && command.status === 'failed' && command.recordError === 'relay:bancho_rejected'
+}
+
+class RetryableQueueError extends Error {}
 
 export class LocalIrcBridge {
   private readonly id = randomUUID()
@@ -162,7 +180,6 @@ export class LocalIrcBridge {
   private closeCheckAt = 0
   private checkingClose = false
   private refreshAt = 0
-  private dispatchPeer?: WebSocket
   markWritten(id: string) {
     const c = this.commands.find((item) => item.id === id)
     if (c) c.dispatchedAt = Date.now()
@@ -187,9 +204,8 @@ export class LocalIrcBridge {
       w = state.panel?.workspace
     const c = this.commands.find((item) => item.id === id)
     if (
-      !c ||
+      c?.status !== 'sending' ||
       !this.peer ||
-      this.peer !== this.dispatchPeer ||
       this.peer.readyState !== WebSocket.OPEN ||
       this.closed ||
       state.panelState !== 'fresh' ||
@@ -200,6 +216,11 @@ export class LocalIrcBridge {
       return false
     if (c.text === '!mp close' && !w.projection.complete) return false
     return this.currentStep(w, c)
+  }
+  canRetryUnwritten(id: string, roomChecks: boolean) {
+    const c = this.commands.find((item) => item.id === id)
+    return c?.status === 'sending' && !this.closed && c.dispatchedAt === undefined &&
+      (roomChecks ? c.group !== null : !this.peer || this.oclr.state.panelState === 'stale')
   }
   private oclr: OclrSession
   private origin: string
@@ -238,7 +259,7 @@ export class LocalIrcBridge {
       commands: this.commands
         .slice(-50)
         .map(
-          ({ baseline: _baseline, group: _group, dispatchedAt: _sent, forceFromCommandId: _force, start, startObserved, ...c }) => ({
+          ({ baseline: _baseline, predecessor: _predecessor, group: _group, retryAt: _retryAt, dispatchedAt: _sent, forceFromCommandId: _force, start, startObserved, startCheckAt: _startCheckAt, ...c }) => ({
             ...c,
             ...(startObserved ? { start } : {}),
             ...(c.status === 'failed' && c.recordError === 'relay:make_force_available'
@@ -306,14 +327,7 @@ export class LocalIrcBridge {
       socket.on('error', () => socket.terminate())
       socket.once('close', () => {
         clearTimeout(timeout)
-        if (this.peer === socket) {
-          this.peer = undefined
-          for (const c of this.commands)
-            if (c.status === 'queued') {
-              c.status = 'failed'
-              c.recordError = 'relay:target_changed'
-            }
-        }
+        if (this.peer === socket) this.peer = undefined
       })
       socket.on('message', async (data, binary) => {
         try {
@@ -378,6 +392,7 @@ export class LocalIrcBridge {
             socket.send(
               JSON.stringify({
                 type: 'paired',
+                recovery: true,
                 proof: finishProof,
               }),
             )
@@ -390,7 +405,20 @@ export class LocalIrcBridge {
               throw Error()
             busy = true
             try {
-              await this.enqueue(action.parse(input.body), socket)
+              const request = action.parse(input.body)
+              if (request.action === 'status' || request.action === 'detach') {
+                const state = this.oclr.state
+                if (state.subject?.osuId !== this.subject || state.selectedFixtureId !== this.fixture ||
+                    !state.panel?.workspace.canRecord) throw Error('Authorization changed')
+                if (request.action === 'detach') {
+                  for (const command of this.commands) {
+                    if ((command.status === 'queued' || command.status === 'sending') && command.dispatchedAt === undefined) {
+                      command.status = 'failed'
+                      command.recordError = 'relay:target_changed'
+                    }
+                  }
+                }
+              } else await this.enqueue(request, socket)
               socket.send(
                 JSON.stringify({
                   type: 'reply',
@@ -406,6 +434,7 @@ export class LocalIrcBridge {
                     type: 'reply',
                     id: input.id,
                     ok: false,
+                    ...(error instanceof RetryableQueueError ? { retryable: true } : {}),
                     ...(error instanceof RoomCreationError
                       ? { reason: error.reason }
                       : {}),
@@ -445,7 +474,7 @@ export class LocalIrcBridge {
       throw error
     }
   }
-  private async enqueue(input: z.infer<typeof action>, peer: WebSocket) {
+  private async enqueue(input: Extract<z.infer<typeof action>, { action: 'queue' | 'sync_selection' }>, peer: WebSocket) {
     const make =
       input.action === 'queue' && /^!mp make(?:\s|$)/i.test(input.text)
     const rejectAccess = () =>
@@ -467,11 +496,8 @@ export class LocalIrcBridge {
       if (this.accepted.get(key) !== signature) throw Error()
       return
     }
-    if (
-      this.accepted.size >= 2000 ||
-      this.commands.filter((c) => c.status === 'queued').length > 15
-    )
-      throw make ? new RoomCreationError('make_busy') : Error()
+    if (this.accepted.size >= 2000) throw make ? new RoomCreationError('make_busy') : Error()
+    if (this.commands.filter((c) => c.status === 'queued').length > 15) throw new RetryableQueueError()
     // Refresh the saved fixture and current grants, independently of browser input.
     const cached = this.oclr.state
     if (
@@ -486,6 +512,10 @@ export class LocalIrcBridge {
       })
     const state = this.oclr.state,
       w = state.panel?.workspace
+    if (state.panelState !== 'fresh' && ['stale', 'loading'].includes(state.panelState) &&
+        this.peer === peer && state.selectedFixtureId === this.fixture &&
+        state.subject?.osuId === this.subject && w?.canRecord)
+      throw new RetryableQueueError()
     if (
       this.closed ||
       this.peer !== peer ||
@@ -534,6 +564,7 @@ export class LocalIrcBridge {
       }
       texts = [input.text]
     }
+    let predecessor: string | undefined
     for (const text of texts) {
       const pick = w.projection.activeSelections.at(-1),
         attempt = pick?.attempts.at(-1)
@@ -550,8 +581,10 @@ export class LocalIrcBridge {
               dependencyFingerprint: w.dependencyFingerprint,
             }
           : undefined
+      const id = randomUUID()
       this.commands.push({
-        id: randomUUID(),
+        id,
+        predecessor,
         requestKey: key,
         text,
         target: this.room ? '#mp_' + this.room : 'BanchoBot',
@@ -563,8 +596,62 @@ export class LocalIrcBridge {
         start,
         forceFromCommandId,
       })
+      predecessor = id
     }
     this.accepted.set(key, signature)
+    this.publish()
+  }
+  private latestWrite() {
+    return this.commands.reduce<Command | undefined>((latest, item) =>
+      item.dispatchedAt !== undefined && item.dispatchedAt >= (latest?.dispatchedAt ?? 0) ? item : latest, undefined)
+  }
+  private startStillCurrent(c: Command) {
+    const w = this.oclr.state.panel?.workspace
+    const pick = w?.projection.activeSelections.at(-1)
+    const attempt = pick?.attempts.at(-1)
+    if (!c.start || c.startObserved || this.closed || !this.online ||
+        this.oclr.state.panelState !== 'fresh' || !w?.canRecord || w.fixture.id !== this.fixture ||
+        w.dependencyFingerprint !== c.start.dependencyFingerprint ||
+        this.latestWrite() !== c || c.target !== '#mp_' + this.room ||
+        pick?.id !== c.start.pickId || attempt?.id !== c.start.attemptId || attempt.status !== 'pending')
+      return false
+    // A later command or cancellation invalidates the association with this start.
+    let own = false
+    let cancelled = false
+    for (const m of this.messages) {
+      if (c.baseline?.includes(m.id) || Date.parse(m.at) < c.dispatchedAt!) continue
+      if (/^!mp(?:\s|$)/i.test(m.text)) {
+        if (own) return false
+        own = m.text === c.text && m.sender.replace(/ /g, '_').toLowerCase() === this.username.replace(/ /g, '_').toLowerCase()
+      }
+      if (!own || m.sender !== 'BanchoBot') continue
+      if (/^(?:Aborted the match(?: start timer)?|Changed beatmap to|Beatmap changed to)\b/i.test(m.text)) return false
+      if (/^Countdown aborted[!.]?$/.test(m.text)) cancelled = true
+      if (relayReply(c.text, m.text) === 'confirmed') cancelled = false
+    }
+    return own && !cancelled
+  }
+  private async checkMpStart(c: Command) {
+    if (!c.start || !c.dispatchedAt || !['sent', 'unknown', 'confirmed'].includes(c.status)) return
+    const scheduled = c.dispatchedAt + Number(c.text.slice('!mp start '.length)) * 1000
+    const now = Date.now()
+    if (now < scheduled || now - scheduled > 120000 || now < (c.startCheckAt ?? 0) ||
+        !this.startStillCurrent(c)) return
+    c.startCheckAt = now + 15000
+    const matchId = this.room
+    const data = await readMpRoom(this.fetcher, matchId)
+    if (!data || this.room !== matchId || !this.startStillCurrent(c) || !Array.isArray(data.events)) return
+    const games = data.events.flatMap(event => {
+      const game = event?.game
+      if (!game || !Number.isSafeInteger(game.id) || game.id <= 0) return []
+      const start = Date.parse(game.start_time)
+      return start >= Math.max(c.dispatchedAt!, scheduled - 3000) && start <= scheduled + 45000 &&
+        start <= Date.now() ? [game] : []
+    })
+    if (games.length !== 1 || games[0].beatmap_id !== c.start.beatmapId) return
+    c.startObserved = true
+    c.status = 'confirmed'
+    c.recordError = null
     this.publish()
   }
   private async checkClosure(c: Command) {
@@ -614,7 +701,7 @@ export class LocalIrcBridge {
     } else if (b.action === 'sync') {
       const state = this.oclr.state
       if (state.panelState !== 'fresh' && Date.now() >= this.refreshAt) {
-        this.refreshAt = Date.now() + 15000
+        this.refreshAt = Date.now() + 3000
         void this.oclr.readPanel(true)
       }
       if (
@@ -631,7 +718,13 @@ export class LocalIrcBridge {
       if (s.roomId) this.room = s.roomId
       for (const receipt of s.receipts) {
         const c = this.commands.find((item) => item.id === receipt.commandId)
-        if (!c || c.status === 'confirmed') continue
+        if (!c || c.status === 'confirmed' || c.status === 'failed') continue
+        if (receipt.status === 'failed' && receipt.retryable && c.dispatchedAt === undefined) {
+          c.status = 'queued'
+          c.retryAt = Date.now() + 3000
+          c.recordError = null
+          continue
+        }
         c.status = receipt.status
         c.recordError = receipt.reason ? 'relay:' + receipt.reason : null
         if (
@@ -644,14 +737,14 @@ export class LocalIrcBridge {
         }
         if (c.target === 'BanchoBot' && s.roomId) c.status = 'confirmed'
       }
-      for (const c of this.commands.slice().reverse()) {
-        if (!c.dispatchedAt) continue
-        const awaitingReply = c.status === 'sent' || c.status === 'unknown'
+      const latest = this.latestWrite()
+      if (latest?.dispatchedAt) {
+        const c = latest
+        const awaitingReply = c.status === 'sent' || recoverableReply(c)
         if (
           this.online &&
           c.target === '#mp_' + this.room &&
-          Date.now() - c.dispatchedAt <=
-            Math.max(45000, Number(/^!mp start (\d+)$/.exec(c.text)?.[1] ?? 0) * 1000 + 10000)
+          Date.now() - latest.dispatchedAt <= replyWindow(c)
         ) {
           // The browser saves the pinned attempt only after the actual start.
           if (c.start && !c.startObserved && (awaitingReply || c.status === 'confirmed') &&
@@ -664,8 +757,7 @@ export class LocalIrcBridge {
             c.recordError = null
           }
         }
-        // An intervening command ends correlation, including an identical timer.
-        break
+        if (!c.startObserved) void this.checkMpStart(c)
       }
       const closing = this.commands
         .slice()
@@ -685,33 +777,32 @@ export class LocalIrcBridge {
           (item) => item.status === 'queued',
         )) {
           const w = this.oclr.state.panel?.workspace
-          const previousFailed =
-            c.group &&
-            this.commands.some(
-              (p) =>
-                p.group === c.group &&
-                (p.status === 'failed' || p.status === 'unknown'),
-            )
+          const previous = c.predecessor && this.commands.find((p) => p.id === c.predecessor)
+          const recovering = previous && recoverableReply(previous) &&
+            previous.dispatchedAt !== undefined && Date.now() - previous.dispatchedAt <= replyWindow(previous)
+          const previousFailed = previous && !recovering &&
+            (previous.status === 'failed' || previous.status === 'unknown')
           if (
             !w?.canRecord ||
             previousFailed ||
             !this.currentStep(w, c) ||
-            Date.now() - Date.parse(c.createdAt) > 120000
+            (!c.group && Date.now() - Date.parse(c.createdAt) > 120000)
           ) {
             c.status = 'failed'
             c.recordError =
               'Automatic BP sync stopped. Check the saved BP event and preceding IRC step.'
             continue
           }
-          this.dispatchPeer = this.peer
+          if ((c.retryAt ?? 0) > Date.now() ||
+              (previous && previous.status !== 'confirmed' && previous.status !== 'notified'))
+            continue
           c.status = 'sending'
-          if (c.text !== '!mp close') c.dispatchedAt = Date.now()
           c.baseline = this.messages.map((m) => m.id)
           command = c
           break
         }
       }
-      if (state.panelState === 'fresh') this.publish()
+      this.publish()
     } else this.stop()
     return {
       value: {

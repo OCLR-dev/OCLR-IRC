@@ -41,6 +41,9 @@ export function relayReply(command: string, text: string): 'confirmed' | 'failed
   const addref = /^!mp addref ([A-Za-z0-9_\[\]-]{1,50})$/.exec(command)
   const added = /^Added (.+) to the match referees\.?$/.exec(text)
   if (samePlayer(addref?.[1], added?.[1])) return 'confirmed'
+  const invite = /^!mp invite ([A-Za-z0-9_\[\]-]{1,50})$/.exec(command)
+  const invited = /^Invited (.+) to the room\.?$/.exec(text)
+  if (samePlayer(invite?.[1], invited?.[1])) return 'confirmed'
   const map = /^!mp map ([1-9]\d{0,9})(?: [0-3])?$/.exec(command)
   if (map && confirmedBeatmap(text)?.id === Number(map[1])) return 'confirmed'
   if (command === '!mp close' && /^Closed the match[.!]?$/i.test(text)) return 'confirmed'
@@ -65,9 +68,7 @@ function confirmsCountdown(kind: CountdownEvent['kind'], seconds: number, reply:
 export function confirmsCommandReply(command: string, reply: string): boolean {
   if (relayReply(command, reply) === 'confirmed') return true
   if (command === '!mp start') return /^The match has started[!.]?$/.test(reply)
-  const invite = /^!mp invite ([A-Za-z0-9_\[\]-]{1,50})$/.exec(command)
-  const invited = /^Invited (.+) to the room\.?$/.exec(reply)
-  return samePlayer(invite?.[1], invited?.[1])
+  return false
 }
 
 const modAliases: Record<string, string | undefined> = { NOFAIL: 'NF', EASY: 'EZ', HIDDEN: 'HD', HARDROCK: 'HR', DOUBLETIME: 'DT', HALFTIME: 'HT', NIGHTCORE: 'NC', FLASHLIGHT: 'FL', FADEIN: 'FI', SUDDENDEATH: 'SD', PERFECT: 'PF', SPUNOUT: 'SO', MIRROR: 'MR' }

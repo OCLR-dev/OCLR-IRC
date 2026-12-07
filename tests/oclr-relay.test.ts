@@ -10,7 +10,7 @@ import type { IrcSession } from '../src/main/irc.ts'
 import { id, meta } from './fixtures/oclr.ts'
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
-async function until(predicate: () => boolean) { for (let i = 0; i < 400; i++) { if (predicate()) return; await delay(10) } throw Error('Timed out') }
+async function until(predicate: () => boolean) { for (let i = 0; i < 650; i++) { if (predicate()) return; await delay(10) } throw Error('Timed out') }
 function harness(receiptReasons = true, bpSync = false, scoreNotices = false, namedScoreNotices = false, fetcher: typeof fetch = async () => { throw Error('No synthetic MP response') }, creationReasons = false, forceMake = false) {
   const requests: any[] = [], writes: any[] = []
   const irc = Object.assign(new EventEmitter(), {sessionGeneration: 1, state: {connection: 'online', username: 'Ref_Name', creation: {status: 'unreviewed', requestId: id(80), roomId: null}, room: {id: 123, epoch: 1, joined: true, kind: 'match', binding: 'verified', referee: 'listed'}, messages: [] as any[]}, relayNoticeReady(): boolean {return true}, relayNotice(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}, relayReady(): boolean {return true}, relayRefresh() {}, relayBlocked(): boolean {return false}, relaySend(input: unknown, onDispatch?: () => void) {onDispatch?.(); writes.push(input)}})
@@ -68,6 +68,8 @@ test('only exact supported Bancho reply confirms, never an unrelated map or sock
     'Beatmap changed to: Song (https://example.invalid/?https://osu.ppy.sh/b/75)',
   ]) assert.equal(relayReply('!mp map 75', text), null, text)
   assert.equal(relayReply('!mp map 75', 'Beatmap changed to: Song (https://osu.ppy.sh/beatmaps/75)'), 'confirmed')
+  assert.equal(relayReply('!mp invite Lapis', 'Invited Lapis to the room'), 'confirmed')
+  assert.equal(relayReply('!mp invite Lapis', 'Invited AnotherPlayer to the room'), null)
   assert.equal(relayReply('!mp start 5', 'Started the match'), null)
   assert.equal(relayReply('!mp start 10', 'Queued the match to start in 10 seconds'), 'confirmed')
   assert.equal(relayReply('!mp start 10', 'Match starts in 5 seconds'), null)
@@ -645,6 +647,7 @@ test('make checks the recorded MP before writing and reports why an attempt was 
     {name:'conflicting current game',data:{...closed,current_game_id:2},reason:'make_mp_unavailable'},
     {name:'wrong room', data:{...closed,match:{...closed.match,id:457}}, reason:'make_mp_unavailable'},
     {name:'lookup failed', reason:'make_mp_unavailable'},
+    {name:'lookup recovered', data:closed, reason:null, recover:true},
     {name:'fixture changed during read', fixtureChange:true, data:closed, reason:'make_access'},
     {name:'room changed during read', change:true, data:closed, reason:'make_review'},
     {name:'pending creation', status:'awaiting', reason:'make_busy'},
@@ -660,6 +663,7 @@ test('make checks the recorded MP before writing and reports why an attempt was 
       assert.equal(init?.redirect, 'error')
       if (c.fixtureChange) f.oclr.state.selectedFixtureId = id(201)
       if (c.change) f.irc.state.creation.requestId = id(1234)
+      if (c.recover && reads.length === 1) return new Response(null, {status:503})
       return c.data ? Response.json(c.data) : new Response(null, {status:404})
     }, !c.legacy)
     f.irc.state.room = null as any
@@ -673,7 +677,9 @@ test('make checks the recorded MP before writing and reports why an attempt was 
       const receipt = f.requests.flatMap(r => r.receipts ?? [])[0]
       assert.deepEqual(receipt, {commandId:id(191), status:c.reason ? 'failed' : 'sent', ...(c.reason ? {reason:c.reason} : {})}, c.name)
       assert.equal(f.writes.length,c.reason ? 0 : 1,c.name)
-      assert.deepEqual(reads, c.disbanded || c.review || ['awaiting','unknown','blocked'].includes(c.status ?? '') ? [] : ['https://osu.ppy.sh/community/matches/456?limit=20'],c.name)
+      const unchecked = c.disbanded || c.review || ['awaiting','unknown','blocked'].includes(c.status ?? '')
+      const expectedReads = unchecked ? 0 : c.recover || c.reason === 'make_mp_unavailable' || c.legacy ? 2 : 1
+      assert.deepEqual(reads, Array(expectedReads).fill('https://osu.ppy.sh/community/matches/456?limit=20'), c.name)
     } finally { await f.relay.stop() }
   }))
 })
@@ -695,7 +701,7 @@ test('force make requires a matching unused offer and still refuses a known-open
   await Promise.all(['unknown', 'open', 'changed room', 'invalid offer'].map(async outcome => {
     let reads = 0
     const f = harness(true, false, false, false, async () => {
-      if (++reads === 2 && outcome === 'open') {
+      if (++reads === 3 && outcome === 'open') {
         return Response.json({ match: { id: 456, end_time: null }, current_game_id: null })
       }
       return new Response(null, { status: 503 })
@@ -722,7 +728,7 @@ test('force make requires a matching unused offer and still refuses a known-open
       await until(() => receipt(forced.id) !== undefined)
       assert.equal(receipt(forced.id).status, outcome === 'unknown' ? 'sent' : 'failed')
       assert.equal(receipt(forced.id).reason, outcome === 'unknown' ? undefined : outcome === 'open' ? 'make_previous_open' : 'make_review')
-      assert.equal(reads, outcome === 'unknown' || outcome === 'open' ? 2 : 1)
+      assert.equal(reads, outcome === 'unknown' || outcome === 'open' ? 3 : 2)
       assert.equal(f.writes.length, outcome === 'unknown' ? 1 : 0)
 
       const duplicate = { ...forced, id: id(194) }
