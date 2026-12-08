@@ -36,3 +36,49 @@ export function messageTemplate(id: string, room: string) {
 export function commandSearchShortcut(event: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; isComposing: boolean; keyCode: number; repeat: boolean }, editing: boolean, composing: boolean) {
   return !editing && !composing && !event.isComposing && event.keyCode !== 229 && !event.repeat && !event.altKey && !event.shiftKey && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k'
 }
+
+export const DEFAULT_QUICK_TIMERS = [60, 90, 120] as const
+export const DEFAULT_QUICK_START_SECONDS = 10
+export const DEFAULT_QUICK_MODS_COMMAND = '!mp mods NF'
+
+export interface QuickCommandButton {
+  id: string
+  label: string
+  command: string
+  category: 'timer' | 'match' | 'mods' | 'alert'
+  danger?: boolean
+  disabledReason?: string
+}
+
+export interface QuickCommandSource {
+  timers?: readonly (number | null | undefined)[]
+  startSeconds?: number | null
+  selectedMods?: string | null
+  matchComplete?: boolean | null
+}
+
+const SAFE_MODS_COMMAND = /^!mp mods (?:None|(?:NF|EZ|HD|HR|DT|HT|NC|FL|FI|SD|PF|SO|MR|[1-9]K|Freemod)(?: (?:NF|EZ|HD|HR|DT|HT|NC|FL|FI|SD|PF|SO|MR|[1-9]K|Freemod))*)$/
+
+export function buildQuickCommands(source?: QuickCommandSource): { timers: QuickCommandButton[]; room: QuickCommandButton[] } {
+  const validTimers = [...new Set((source?.timers ?? []).filter((seconds): seconds is number => typeof seconds === 'number' && Number.isInteger(seconds) && seconds >= 1 && seconds <= 600))]
+  const timerValues = validTimers.length ? validTimers : [...DEFAULT_QUICK_TIMERS]
+  const startSeconds = typeof source?.startSeconds === 'number' && Number.isInteger(source.startSeconds) && source.startSeconds >= 1 && source.startSeconds <= 600 ? source.startSeconds : DEFAULT_QUICK_START_SECONDS
+  const trimmedMods = typeof source?.selectedMods === 'string' ? source.selectedMods.trim() : ''
+  const modsCommand = SAFE_MODS_COMMAND.test(trimmedMods) ? trimmedMods : DEFAULT_QUICK_MODS_COMMAND
+  const closeBlocked = source?.matchComplete === false
+  return {
+    timers: timerValues.map(seconds => ({
+      id: `timer:${seconds}`,
+      label: `${seconds}s`,
+      command: `!mp timer ${seconds}`,
+      category: 'timer'
+    })),
+    room: [
+      { id: 'start', label: `!mp start ${startSeconds}`, command: `!mp start ${startSeconds}`, category: 'match' },
+      { id: 'aborttimer', label: '!mp aborttimer', command: '!mp aborttimer', category: 'timer' },
+      { id: 'mods', label: modsCommand, command: modsCommand, category: 'mods' },
+      { id: 'abort', label: '!mp abort', command: '!mp abort', category: 'alert', danger: true },
+      { id: 'close', label: '!mp close', command: '!mp close', category: 'alert', danger: true, disabledReason: closeBlocked ? '整場比賽完成後才能關閉房間。' : undefined }
+    ]
+  }
+}

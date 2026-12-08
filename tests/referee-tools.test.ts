@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { searchWorkspaceActions, PANEL_ACTIONS, searchMpActions, messageTemplate, commandSearchShortcut } from '../src/shared/referee-tools.ts'
+import { searchWorkspaceActions, PANEL_ACTIONS, searchMpActions, messageTemplate, commandSearchShortcut, buildQuickCommands } from '../src/shared/referee-tools.ts'
 
 test('search only returns registered intents and templates reject untrusted room substitutions', () => {
   assert.deepEqual(searchMpActions('開賽').map(v => v.value), ['start'])
@@ -27,4 +27,36 @@ test('workspace search reaches only registered panels and never interprets raw c
   assert.deepEqual(searchWorkspaceActions('javascript:alert(1)'),[])
   assert.equal(new Set(PANEL_ACTIONS.map(action=>action.value)).size,PANEL_ACTIONS.length)
   assert.ok(PANEL_ACTIONS.every(action=>/^\.[a-z-]+$/.test(action.target)))
+})
+
+test('buildQuickCommands matches website quick buttons with safe defaults and fixture overrides', () => {
+  const defaults = buildQuickCommands()
+  assert.deepEqual(defaults.timers.map(item => [item.label, item.command, item.category]), [
+    ['60s', '!mp timer 60', 'timer'],
+    ['90s', '!mp timer 90', 'timer'],
+    ['120s', '!mp timer 120', 'timer']
+  ])
+  assert.deepEqual(defaults.room.map(item => [item.command, item.category, Boolean(item.disabledReason)]), [
+    ['!mp start 10', 'match', false],
+    ['!mp aborttimer', 'timer', false],
+    ['!mp mods NF', 'mods', false],
+    ['!mp abort', 'alert', false],
+    ['!mp close', 'alert', false]
+  ])
+
+  const fixture = buildQuickCommands({
+    timers: [30, 60, 60, 0, -5, 999, null],
+    startSeconds: 15,
+    selectedMods: '!mp mods HD NF',
+    matchComplete: false
+  })
+  assert.deepEqual(fixture.timers.map(item => item.command), ['!mp timer 30', '!mp timer 60'])
+  assert.equal(fixture.room.find(item => item.id === 'start')?.command, '!mp start 15')
+  assert.equal(fixture.room.find(item => item.id === 'mods')?.command, '!mp mods HD NF')
+  assert.equal(fixture.room.find(item => item.id === 'close')?.disabledReason, '整場比賽完成後才能關閉房間。')
+
+  const injected = buildQuickCommands({ selectedMods: '!mp mods NF\r\nPRIVMSG #osu :evil', startSeconds: 0, matchComplete: true })
+  assert.equal(injected.room.find(item => item.id === 'mods')?.command, '!mp mods NF')
+  assert.equal(injected.room.find(item => item.id === 'start')?.command, '!mp start 10')
+  assert.equal(injected.room.find(item => item.id === 'close')?.disabledReason, undefined)
 })
