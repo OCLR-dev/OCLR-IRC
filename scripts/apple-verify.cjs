@@ -13,4 +13,19 @@ async function appleVerify(command, args, run = spawnSync, pause = delay) {
     await pause(1000 * (attempt + 1))
   }
 }
-module.exports = { appleVerify }
+const TRANSIENT_CODESIGN_TIMESTAMP = /Command failed: codesign\b[\s\S]*(?:A timestamp was expected but was not found|The timestamp service is not available)/i
+
+// Retry only explicit Apple timestamp server hiccups during codesign before notarization.
+async function retryTransientTimestampSigning(fn, pause = delay) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { return await fn() }
+    catch (error) {
+      const message = String(error?.message || error || '')
+      if (attempt === 2 || !TRANSIENT_CODESIGN_TIMESTAMP.test(message)) throw error
+      console.log('Apple codesign timestamp service interrupted; retrying packaging and signing.')
+      await pause(3000 * (attempt + 1))
+    }
+  }
+}
+
+module.exports = { appleVerify, retryTransientTimestampSigning }

@@ -1,4 +1,4 @@
-const { appleVerify } = require('./apple-verify.cjs')
+const { appleVerify, retryTransientTimestampSigning } = require('./apple-verify.cjs')
 const { execFileSync } = require('node:child_process')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -13,7 +13,7 @@ async function main() {
   if (signed && (!/^[a-f0-9]{40}$/i.test(process.env.MAC_SIGNING_IDENTITY || '') || !/^[A-Z0-9]{10}$/.test(process.env.MAC_TEAM_ID || '') || !process.env.MAC_KEYCHAIN_PATH || !process.env.MAC_NOTARY_PROFILE)) throw new Error('Developer ID signing setup is incomplete; refusing ad-hoc fallback')
   const { packager } = await import('@electron/packager')
   const sparkle = packageSparkle(updatePublicKey())
-  const outputs = await packager({
+  const packagerOptions = {
     dir: '.', name: 'OCLR IRC', platform: 'darwin', arch: 'arm64',
     appBundleId: 'org.oclr.ref-tools',
     // macOS 26+ uses the native catalog without shrinking the legacy tile into a plate.
@@ -30,7 +30,8 @@ async function main() {
       optionsForFile: file => ({ hardenedRuntime: signed, entitlements: file.includes('/Sparkle.framework/') ? [] : ['com.apple.security.cs.allow-jit'] })
     },
     osxNotarize: signed ? { keychainProfile: process.env.MAC_NOTARY_PROFILE, keychain: process.env.MAC_KEYCHAIN_PATH } : undefined
-  }).finally(sparkle.cleanup)
+  }
+  const outputs = await (signed ? retryTransientTimestampSigning(() => packager(packagerOptions)) : packager(packagerOptions)).finally(sparkle.cleanup)
   for (const output of outputs) {
     const app = path.join(output, 'OCLR IRC.app')
     execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { stdio: 'inherit' })
