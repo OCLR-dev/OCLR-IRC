@@ -88,11 +88,10 @@ async function main() {
   await until(() => js('Boolean(document.querySelector(".join-room-button"))'))
   assert.equal((await js('window.oclr.join("900000001")')).ok, true)
   await until(() => js('(async () => (await window.oclr.snapshot()).room?.joined)()'))
-  await until(() => js('Boolean(document.querySelector(".mp-controls button"))'))
-  await js('document.querySelector(".mp-controls").open = true')
+  await until(() => js('Boolean(document.querySelector(".room-actions-panel button"))'))
 
   async function button(text) {
-    await js(`Array.from(document.querySelectorAll('.mp-controls button')).find(b => b.textContent === ${JSON.stringify(text)}).click()`)
+    await js(`Array.from(document.querySelectorAll('.room-actions-panel button')).find(b => b.textContent === ${JSON.stringify(text)}).click()`)
   }
   async function fill(name,value) { await js(`(() => {const e=document.querySelector('input[name=${name}]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`) }
   await until(() => js('window.oclr.snapshot().then(s => s.room?.referee === "listed" && !s.pending)'))

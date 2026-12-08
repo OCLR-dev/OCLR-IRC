@@ -127,7 +127,7 @@ export function MessageList({ state, timestamp, foldQueryReplies, onError }: { s
     {!atBottom && <button type="button" className="jump-latest" onClick={() => list.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' })}>{tr("回到最新訊息 ↓")}</button>}
   </div>
 }
-export function Composer({ state, sendShortcut, platform, onError }: { state: Snapshot; sendShortcut: ChatSendShortcut; platform: string; onError: (message: string | null) => void }) {
+export function Composer({ state, sendShortcut, platform, onError, preparedDraft }: { state: Snapshot; sendShortcut: ChatSendShortcut; platform: string; onError: (message: string | null) => void; preparedDraft?: { id: number; text: string } | null }) {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const draftKey = state.room ? JSON.stringify([state.username, state.room.id]) : ''
   const draft = drafts[draftKey] || ''
@@ -144,6 +144,22 @@ export function Composer({ state, sendShortcut, platform, onError }: { state: Sn
   const locked = useRef(false)
   const composing = useRef(false)
   const templatesRef = useRef<HTMLDetailsElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const lastPreparedId = useRef(0)
+  useEffect(() => {
+    if (!preparedDraft || preparedDraft.id === lastPreparedId.current) return
+    lastPreparedId.current = preparedDraft.id
+    if (state.connection !== 'online' || !state.room?.joined || state.room.kind !== 'match') return
+    setDraft(preparedDraft.text)
+    onError(null)
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      const end = preparedDraft.text.length
+      el.setSelectionRange(end, end)
+    })
+  }, [preparedDraft, state.connection, state.room?.joined, state.room?.kind])
   useEffect(() => {
     const closeOutside = (event: MouseEvent) => {
       if (templatesRef.current?.open && event.target instanceof Node && !templatesRef.current.contains(event.target)) {
@@ -195,7 +211,7 @@ export function Composer({ state, sendShortcut, platform, onError }: { state: Sn
         </div>
       </details>}
       <TextField aria-label={tr("房間聊天訊息")} value={draft} onChange={setDraft} isDisabled={!available || sending} className="chat-field">
-      <TextArea name="chat" rows={Math.min(4, draft.split('\n').length)} placeholder={available ? tr("傳送至 {{v0}}", { v0: room.channel }) : room?.kind === 'private' && room.channel.toLowerCase() === 'banchobot' ? tr("BanchoBot 私訊僅供讀取") : tr("加入房間後即可聊天")} maxLength={MAX_CHAT_DRAFT} autoComplete="off"
+      <TextArea ref={inputRef} name="chat" rows={Math.min(4, draft.split('\n').length)} placeholder={available ? tr("傳送至 {{v0}}", { v0: room.channel }) : room?.kind === 'private' && room.channel.toLowerCase() === 'banchobot' ? tr("BanchoBot 私訊僅供讀取") : tr("加入房間後即可聊天")} maxLength={MAX_CHAT_DRAFT} autoComplete="off"
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || composing.current || event.keyCode === 229) return

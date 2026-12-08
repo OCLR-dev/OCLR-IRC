@@ -8,7 +8,7 @@ import { DEFAULT_PREFERENCES, resolveLocale, resolveTheme, type AppSettings, typ
 import { RecordsView, type RecordsTab } from './records'
 import { WorkspaceSelect, WorkspaceCheckbox, ActionIconButton, RefreshButton, LogoutButton } from './controls'
 import { MatchStatus } from './match-status'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, FieldError, Input, Label, Spinner, TextField, Modal, Tabs } from '@heroui/react'
 import type { DesktopAPI, Snapshot } from '../../shared/types'
@@ -70,6 +70,8 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [passwordHelpOpen, setPasswordHelpOpen] = useState(false)
+  const passwordHelpRef = useRef<HTMLDivElement>(null)
   const [conversationKind, setConversationKind] = useState<'match' | 'channel' | 'private'>('match')
   const [room, setRoom] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
@@ -80,6 +82,7 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
   const [joinMode, setJoinMode] = useState<'match' | 'conversation' | null>(null)
   const [toolsOpen, setToolsOpen] = useState(true)
   const [toolTab, setToolTab] = useState<string | number>('actions')
+  const [preparedDraft, setPreparedDraft] = useState<{ id: number; roomEpoch: number; text: string } | null>(null)
   const [toolWidth, setToolWidth] = useState(320)
   const desktop = Boolean(window.oclr)
   const online = state.connection === 'online'
@@ -94,7 +97,18 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
     void window.oclr.snapshot().then(next => { if (!eventArrived) setState(next) })
     return off
   }, [])
-  useEffect(() => { if (online) setFormError(null) }, [online])
+  useEffect(() => { if (online) { setFormError(null); setPasswordHelpOpen(false) } }, [online])
+  useEffect(() => { setPreparedDraft(null) }, [state.room?.epoch, state.connection])
+  useEffect(() => {
+    if (!passwordHelpOpen) return
+    const closeOutside = (event: MouseEvent) => {
+      if (event.target instanceof Node && !passwordHelpRef.current?.contains(event.target)) setPasswordHelpOpen(false)
+    }
+    const closeEsc = (event: KeyboardEvent) => { if (event.key === 'Escape') setPasswordHelpOpen(false) }
+    document.addEventListener('mousedown', closeOutside)
+    document.addEventListener('keydown', closeEsc)
+    return () => { document.removeEventListener('mousedown', closeOutside); document.removeEventListener('keydown', closeEsc) }
+  }, [passwordHelpOpen])
   async function login(event: React.FormEvent) {
     event.preventDefault()
     if (!window.oclr || busy || connecting) return
@@ -140,7 +154,30 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
                 <Label>{tr("osu! 使用者名稱")}</Label><Input placeholder={tr("你的 osu! 名稱")} autoComplete="username" maxLength={32} /><FieldError />
               </TextField>
               <TextField name="password" value={password} onChange={setPassword} isRequired isDisabled={connecting || busy} className="field">
-                <Label>{tr("IRC 專用密碼")}</Label><div className="password-wrap"><Input type={showPassword ? 'text' : 'password'} placeholder={tr("輸入 IRC 專用密碼")} autoComplete="off" maxLength={128} /><button type="button" className="password-eye" aria-label={showPassword ? tr("隱藏密碼") : tr("顯示密碼")} aria-pressed={showPassword} disabled={connecting} onClick={() => setShowPassword(!showPassword)}><Icon name="eye" /></button></div>
+                <div className="password-label-row" ref={passwordHelpRef}>
+                  <Label isRequired>{tr("IRC 專用密碼")}</Label>
+                  <button
+                    type="button"
+                    className="irc-password-help-trigger"
+                    aria-label={tr("取得 IRC 專用密碼")}
+                    aria-expanded={passwordHelpOpen}
+                    aria-haspopup="dialog"
+                    title={tr("取得 IRC 專用密碼")}
+                    onClick={() => setPasswordHelpOpen(open => !open)}
+                  >!</button>
+                  {passwordHelpOpen && <div className="irc-password-help-popover" role="dialog" aria-label={tr("連線資訊")}>
+                    <strong className="irc-help-title">{tr("取得 IRC 專用密碼")}</strong>
+                    <Button size="sm" variant="secondary" className="irc-help-settings-button" isDisabled={!desktop} onPress={() => { setPasswordHelpOpen(false); void window.oclr?.openAccountSettings() }}>
+                      {tr("開啟帳號設定")}<span aria-hidden="true">↗</span>
+                    </Button>
+                    <dl className="irc-help-meta">
+                      <div><dt>{tr("服務")}</dt><dd>osu! Bancho</dd></div>
+                      <div><dt>{tr("伺服器")}</dt><dd className="mono">irc.ppy.sh</dd></div>
+                      <div><dt>{tr("連接埠")}</dt><dd className="mono">6667</dd></div>
+                    </dl>
+                  </div>}
+                </div>
+                <div className="password-wrap"><Input type={showPassword ? 'text' : 'password'} placeholder={tr("輸入 IRC 專用密碼")} autoComplete="off" maxLength={128} /><button type="button" className="password-eye" aria-label={showPassword ? tr("隱藏密碼") : tr("顯示密碼")} aria-pressed={showPassword} disabled={connecting} onClick={() => setShowPassword(!showPassword)}><Icon name="eye" /></button></div>
                 <FieldError />
               </TextField>
               <WorkspaceCheckbox selected={remember || settings.preferences.restoreIrcLogin && saved.available} disabled={!saved.available || settings.preferences.restoreIrcLogin || connecting || busy} onChange={setRemember}>{tr("使用系統安全儲存記住 IRC 登入")}</WorkspaceCheckbox>
@@ -150,7 +187,6 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
               <Button type="submit" className="primary-button login-button" isDisabled={!desktop || connecting || busy || !username.trim() || !password}>{connecting ? <><Spinner size="sm" />{tr("正在登入…")}</> : <>{tr("登入 IRC")}<Icon name="arrow" /></>}</Button>
               {connecting && <Button variant="ghost" className="cancel-button" onPress={() => void logout()}>{tr("取消連線")}</Button>}
             </form>}
-          <details className="workbench-connection-details"><summary>{tr("連線資訊")}</summary><aside className="connection-info"><dl><div><dt>{tr("服務")}</dt><dd>osu! Bancho</dd></div><div><dt>{tr("伺服器")}</dt><dd className="mono">irc.ppy.sh</dd></div><div><dt>{tr("連接埠")}</dt><dd className="mono">6667</dd></div></dl><div className="info-divider" /><h3>{tr("取得 IRC 專用密碼")}</h3><Button variant="ghost" className="text-button" isDisabled={!desktop} onPress={() => void window.oclr?.openAccountSettings()}>{tr("開啟帳號設定")}<span aria-hidden="true">↗</span></Button></aside></details>
           </section>
   return <div className="app-shell">
     <aside className="sidebar">
@@ -234,13 +270,13 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
               {state.room?.kind === 'match' && <CommandFlowBar state={state} />}
             </div>
             <MessageList key={`messages-${state.room?.epoch ?? 0}`} state={state} timestamp={settings.preferences.chatTimestamp} foldQueryReplies={settings.preferences.foldBanchoQueries} onError={setFormError} />
-            <Composer key={`composer-${state.room?.epoch ?? 0}-${state.connection}`} state={state} sendShortcut={settings.preferences.chatSendShortcut} platform={settings.platform} onError={setFormError} />
+            <Composer key={`composer-${state.room?.epoch ?? 0}-${state.connection}`} state={state} sendShortcut={settings.preferences.chatSendShortcut} platform={settings.platform} onError={setFormError} preparedDraft={preparedDraft && preparedDraft.roomEpoch === state.room?.epoch ? preparedDraft : null} />
           </section></div></div>{state.room && <aside id="room-tools" className="room-inspector" hidden={!toolsOpen} aria-label={tr("房內工具")}>
           <div className="tool-resizer" role="separator" aria-label={tr("調整工具欄寬度")} aria-orientation="vertical" aria-valuemin={280} aria-valuemax={420} aria-valuenow={toolWidth} tabIndex={0}
             onKeyDown={event => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); setToolWidth(width => Math.max(280, Math.min(420, width + (event.key === 'ArrowLeft' ? 16 : -16)))) } }}
             onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId) }}
             onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) setToolWidth(Math.max(280, Math.min(420, event.currentTarget.parentElement!.getBoundingClientRect().right - event.clientX))) }} />
-          <div className="tools-heading"><div className="tools-heading-title"><strong>{tr("房內工具")}</strong><span className="channel-name">{state.room.channel}</span></div><Button isIconOnly size="sm" variant="ghost" className="tools-toggle" aria-label={tr("收合房內工具")} aria-expanded={true} aria-controls="room-tools" onPress={() => setToolsOpen(false)}><Icon name="menu" /></Button></div><div className="tools-scroll">{state.room.kind === 'match' && <FixtureSource website={website} onConnect={() => setPage('workbench')} />}{state.room.kind === 'match' ? <Tabs aria-label={tr("房內工具分類")} selectedKey={toolTab} onSelectionChange={setToolTab}><Tabs.ListContainer><Tabs.List aria-label={tr("房內工具分類")}><Tabs.Tab id="actions">{tr("操作")}<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="pool">{tr("圖池")}<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="players">{tr("玩家")}<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="info">{tr("資訊")}<Tabs.Indicator /></Tabs.Tab></Tabs.List></Tabs.ListContainer><Tabs.Panel id="actions" shouldForceMount><MpControls key={`mp-${state.room.epoch}`} state={state} onReveal={() => { setToolsOpen(true); setToolTab('actions') }} /></Tabs.Panel><Tabs.Panel id="pool" shouldForceMount><FixturePool website={website} /></Tabs.Panel><Tabs.Panel id="players" shouldForceMount><FixtureRoster key={`fixture-${state.room.epoch}`} website={website} state={state} onConnect={() => setPage('workbench')} onOperations={openOperations} /><PlayerSlots room={state.room} /></Tabs.Panel><Tabs.Panel id="info" shouldForceMount><section className="room-info-card" aria-label={tr("房間資訊")}><span className="small-label">{tr("房間資訊")}</span><dl className="room-info-grid"><div><dt>{tr("MP 編號")}</dt><dd className="mono">{state.room.id}</dd></div><div><dt>{tr("房內玩家")}</dt><dd>{state.room.players ?? '—'}</dd></div><div><dt>{tr("房間核對")}</dt><dd className={state.room.binding === 'verified' ? 'info-verified' : state.room.binding === 'mismatch' ? 'info-warn' : ''}>{state.room.binding === 'verified' ? tr("History 連結相符") : state.room.binding === 'mismatch' ? tr("連結不符") : tr("尚未核對")}</dd></div><div><dt>{tr("裁判身分")}</dt><dd className={state.room.referee === 'listed' ? 'info-verified' : ''}>{state.room.referee === 'listed' ? tr("已列於裁判名單") : tr("尚未核對")}</dd></div><div><dt>{tr("比賽模式")}</dt><dd>{state.room.mode || '—'}</dd></div><div><dt>{tr("比賽階段")}</dt><dd>{({ unknown: tr("未知"), idle: tr("未進行"), playing: tr("進行中") })[state.room.phase]}</dd></div><div className="room-info-wide"><dt>{tr("目前地圖")}</dt><dd>{state.room.beatmap ? `${state.room.beatmap.id} · ${state.room.beatmap.title}` : tr("未知")}</dd></div><div><dt>Mods</dt><dd>{state.room.mods === null ? tr("未知") : state.room.mods.join(', ') || 'None'}</dd></div><div><dt>{tr("觀測時間")}</dt><dd className="mono">{state.room.observedAt ? new Date(state.room.observedAt).toLocaleTimeString(uiLocale()) : '—'}</dd></div></dl></section></Tabs.Panel></Tabs> : <section className="room-info-card" aria-label={tr("對話資訊")}><span className="small-label">{tr("對話資訊")}</span><dl className="room-info-grid"><div><dt>{tr("對話類型")}</dt><dd>{state.room.kind === 'private' ? tr("私訊") : tr("IRC 頻道")}</dd></div><div><dt>{tr("對象")}</dt><dd>{state.room.channel}</dd></div>{state.room.kind === 'channel' && <div className="room-info-wide"><dt>{tr("觀測頻道成員")}</dt><dd>{state.room.members.length}</dd></div>}</dl></section>}</div></aside>}
+          <div className="tools-heading"><div className="tools-heading-title"><strong>{tr("房內工具")}</strong><span className="channel-name">{state.room.channel}</span></div><Button isIconOnly size="sm" variant="ghost" className="tools-toggle" aria-label={tr("收合房內工具")} aria-expanded={true} aria-controls="room-tools" onPress={() => setToolsOpen(false)}><Icon name="menu" /></Button></div><div className="tools-scroll">{state.room.kind === 'match' && <FixtureSource website={website} onConnect={() => setPage('workbench')} />}{state.room.kind === 'match' ? <Tabs aria-label={tr("房內工具分類")} selectedKey={toolTab} onSelectionChange={setToolTab}><Tabs.ListContainer><Tabs.List aria-label={tr("房內工具分類")}><Tabs.Tab id="actions">{tr("操作")}<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="pool">{tr("圖池")}<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="players">{tr("玩家")}<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="info">{tr("資訊")}<Tabs.Indicator /></Tabs.Tab></Tabs.List></Tabs.ListContainer><Tabs.Panel id="actions" shouldForceMount><MpControls key={`mp-${state.room.epoch}`} state={state} website={website} onReveal={() => { setToolsOpen(true); setToolTab('actions') }} onPrepareCommand={text => { if (state.room?.kind === 'match') setPreparedDraft(current => ({ id: (current?.id ?? 0) + 1, roomEpoch: state.room!.epoch, text })) }} /></Tabs.Panel><Tabs.Panel id="pool" shouldForceMount><FixturePool website={website} /></Tabs.Panel><Tabs.Panel id="players" shouldForceMount><FixtureRoster key={`fixture-${state.room.epoch}`} website={website} state={state} onConnect={() => setPage('workbench')} onOperations={openOperations} /><PlayerSlots room={state.room} /></Tabs.Panel><Tabs.Panel id="info" shouldForceMount><section className="room-info-card" aria-label={tr("房間資訊")}><span className="small-label">{tr("房間資訊")}</span><dl className="room-info-grid"><div><dt>{tr("MP 編號")}</dt><dd className="mono">{state.room.id}</dd></div><div><dt>{tr("房內玩家")}</dt><dd>{state.room.players ?? '—'}</dd></div><div><dt>{tr("房間核對")}</dt><dd className={state.room.binding === 'verified' ? 'info-verified' : state.room.binding === 'mismatch' ? 'info-warn' : ''}>{state.room.binding === 'verified' ? tr("History 連結相符") : state.room.binding === 'mismatch' ? tr("連結不符") : tr("尚未核對")}</dd></div><div><dt>{tr("裁判身分")}</dt><dd className={state.room.referee === 'listed' ? 'info-verified' : ''}>{state.room.referee === 'listed' ? tr("已列於裁判名單") : tr("尚未核對")}</dd></div><div><dt>{tr("比賽模式")}</dt><dd>{state.room.mode || '—'}</dd></div><div><dt>{tr("比賽階段")}</dt><dd>{({ unknown: tr("未知"), idle: tr("未進行"), playing: tr("進行中") })[state.room.phase]}</dd></div><div className="room-info-wide"><dt>{tr("目前地圖")}</dt><dd>{state.room.beatmap ? `${state.room.beatmap.id} · ${state.room.beatmap.title}` : tr("未知")}</dd></div><div><dt>Mods</dt><dd>{state.room.mods === null ? tr("未知") : state.room.mods.join(', ') || 'None'}</dd></div><div><dt>{tr("觀測時間")}</dt><dd className="mono">{state.room.observedAt ? new Date(state.room.observedAt).toLocaleTimeString(uiLocale()) : '—'}</dd></div></dl></section></Tabs.Panel></Tabs> : <section className="room-info-card" aria-label={tr("對話資訊")}><span className="small-label">{tr("對話資訊")}</span><dl className="room-info-grid"><div><dt>{tr("對話類型")}</dt><dd>{state.room.kind === 'private' ? tr("私訊") : tr("IRC 頻道")}</dd></div><div><dt>{tr("對象")}</dt><dd>{state.room.channel}</dd></div>{state.room.kind === 'channel' && <div className="room-info-wide"><dt>{tr("觀測頻道成員")}</dt><dd>{state.room.members.length}</dd></div>}</dl></section>}</div></aside>}
         </div>}
       </main>
     </div>

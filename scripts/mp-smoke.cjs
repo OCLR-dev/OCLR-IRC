@@ -91,7 +91,19 @@ async function main() {
   assert.equal((await js('window.oclr.join("900000001")')).ok, true)
   await until(() => js('(async () => (await window.oclr.snapshot()).room?.joined)()'))
   await refresh()
-  await until(() => js('Boolean(document.querySelector(".mp-controls button"))'))
+  await until(() => js('Boolean(document.querySelector(".quick-commands button"))'))
+  assert.equal(await js('document.querySelector(".mp-controls").open'), false)
+  assert.deepEqual(await js('Array.from(document.querySelectorAll(".quick-cmd-timers button")).map(b => b.textContent)'), ['60s', '90s', '120s'])
+  assert.deepEqual(await js('Array.from(document.querySelectorAll(".quick-cmd-grid button")).map(b => b.textContent)'), ['!mp start 10', '!mp aborttimer', '!mp mods NF', '!mp abort', '!mp close'])
+  const sentBeforeQuick = sent.length
+  await js('Array.from(document.querySelectorAll(".quick-cmd-timers button")).find(b => b.textContent === "60s").click()')
+  await until(() => js('document.querySelector("[name=chat]").value === "!mp timer 60"'))
+  await js('Array.from(document.querySelectorAll(".quick-cmd-grid button")).find(b => b.textContent === "!mp start 10").click()')
+  await until(() => js('document.querySelector("[name=chat]").value === "!mp start 10"'))
+  await delay(150)
+  fs.writeFileSync(path.join(output, 'quick-commands-synthetic.png'), (await capture()).toPNG())
+  assert.deepEqual(sent.slice(sentBeforeQuick).filter(line => !/^(?:PING|PONG) /.test(line)), [], 'quick command buttons only draft commands without sending')
+  await js(`(() => {const e=document.querySelector('[name=chat]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}))})()`)
   await js('document.querySelector(".mp-controls").open = true')
   await until(() => js('!Array.from(document.querySelectorAll(".mp-controls button")).find(b => b.textContent === "預覽指令").disabled'))
   await js(`(() => {const e=document.querySelector('input[name=beatmapId]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'456');e.dispatchEvent(new Event('input',{bubbles:true}))})()`)
@@ -112,8 +124,8 @@ async function main() {
     await delay(1100)
   }
   async function button(text) {
-    await until(() => js(`Array.from(document.querySelectorAll('.mp-controls button')).some(b => b.textContent === ${JSON.stringify(text)} && !b.disabled)`))
-    await js(`Array.from(document.querySelectorAll('.mp-controls button')).find(b => b.textContent === ${JSON.stringify(text)}).click()`)
+    await until(() => js(`Array.from(document.querySelectorAll('.room-actions-panel button')).some(b => b.textContent === ${JSON.stringify(text)} && !b.disabled)`))
+    await js(`Array.from(document.querySelectorAll('.room-actions-panel button')).find(b => b.textContent === ${JSON.stringify(text)}).click()`)
   }
   const beforeTools = sent.length
   await js(`document.querySelector('.mp-controls').open = false; document.querySelector('[name=chat]').focus(); document.querySelector('[name=chat]').dispatchEvent(new KeyboardEvent('keydown', {key:'k',ctrlKey:true,bubbles:true}))`)
