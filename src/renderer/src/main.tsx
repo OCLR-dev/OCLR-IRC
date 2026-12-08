@@ -4,7 +4,7 @@ import { AccountAvatar } from './account-avatar'
 import { useTranslation } from 'react-i18next'
 import { SettingsShortcut, SettingsView } from './settings'
 import { changeLocale, tr, uiLocale } from './i18n'
-import { DEFAULT_PREFERENCES, resolveLocale, type AppSettings } from '../../shared/preferences'
+import { DEFAULT_PREFERENCES, resolveLocale, resolveTheme, type AppSettings, type ResolvedTheme } from '../../shared/preferences'
 import { RecordsView, type RecordsTab } from './records'
 import { WorkspaceSelect, WorkspaceCheckbox, ActionIconButton, RefreshButton, LogoutButton } from './controls'
 import { MatchStatus } from './match-status'
@@ -24,10 +24,18 @@ declare global { interface Window { oclr?: DesktopAPI } }
 const initial: Snapshot = { creation: { status: 'unreviewed', requestId: '', roomId: null, message: null }, retryAttempt: 0, retryAt: null, connection: 'offline', username: '', room: null, pending: null, error: null, messages: [], rooms: [], leavingChannels: [], messageStartIndex: 1, foldedMessageStartIndex: 1 }
 const statusText = { offline: '未連線', connecting: '正在連線', online: '已連線', error: '連線失敗', reconnecting: '正在重連', suspended: '休眠暫停' }
 
+function applyTheme(theme: ResolvedTheme) {
+  const root = document.documentElement
+  root.dataset.theme = theme
+  root.classList.toggle('dark', theme === 'dark')
+  root.classList.toggle('light', theme === 'light')
+  root.style.colorScheme = theme
+}
+
 function App({ initialSettings }: { initialSettings: AppSettings }) {
   useTranslation()
   const [settings, setSettings] = useState(initialSettings)
-  function applySettings(value: AppSettings) { setSettings(value); void changeLocale(value.locale) }
+  function applySettings(value: AppSettings) { setSettings(value); applyTheme(value.theme); void changeLocale(value.locale) }
   useEffect(() => window.oclr?.settings.onState(applySettings), [])
   const [state, setState] = useState(initial)
   const website = useFixtureSource()
@@ -275,8 +283,10 @@ function App({ initialSettings }: { initialSettings: AppSettings }) {
   </div>
 }
 async function bootstrap() {
-  let settings: AppSettings = { preferences: { ...DEFAULT_PREFERENCES }, locale: resolveLocale('system', navigator.languages), version: appVersion, platform: '' }
+  const prefersDark = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)').matches : true
+  let settings: AppSettings = { preferences: { ...DEFAULT_PREFERENCES }, locale: resolveLocale('system', navigator.languages), theme: resolveTheme('system', prefersDark), version: appVersion, platform: '' }
   try { if (window.oclr) settings = await window.oclr.settings.snapshot() } catch { /* Preview defaults; never read credentials here. */ }
+  applyTheme(settings.theme)
   await changeLocale(settings.locale)
   createRoot(document.getElementById('root')!).render(<App initialSettings={settings} />)
 }

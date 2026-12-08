@@ -8,7 +8,7 @@ import { SqliteOperationStore } from './operation-store.ts'
 import { EncryptedJournal } from './encrypted-journal.ts'
 import { registerJournal } from './journal-ipc.ts'
 import { fetchBeatmapDuration } from './beatmap-duration.ts'
-import { app, BrowserWindow, ipcMain, shell, powerMonitor, safeStorage, clipboard, nativeImage, Notification, session, type Session } from 'electron'
+import { app, BrowserWindow, ipcMain, shell, powerMonitor, safeStorage, clipboard, nativeImage, nativeTheme, Notification, session, type Session } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IrcSession } from './irc.ts'
@@ -26,7 +26,7 @@ import { PreferencesStore } from './preferences-store.ts'
 import { NetworkTransport } from './network.ts'
 import { AppUpdates } from './app-updates.ts'
 import { RELEASES_URL } from './update-feed.ts'
-import { preferencesInput, resolveLocale } from '../shared/preferences.ts'
+import { preferencesInput, resolveLocale, resolveTheme, type ResolvedTheme, type ThemePreference } from '../shared/preferences.ts'
 import { version as packageVersion } from '../../package.json'
 
 // Preserve the existing profile (and test overrides) when changing the display name.
@@ -82,6 +82,14 @@ function action(event: Electron.IpcMainInvokeEvent, fn: () => void) {
 app.whenReady().then(() => {
   if (!primaryInstance) return
   const preferences = new PreferencesStore(join(app.getPath('userData'), 'preferences.json'))
+  const windowBackground: Record<ResolvedTheme, string> = { dark: '#111116', light: '#f5f4fa' }
+  function syncNativeTheme(preference: ThemePreference) {
+    nativeTheme.themeSource = preference
+    const resolved = resolveTheme(preference, nativeTheme.shouldUseDarkColors)
+    if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground[resolved])
+    return resolved
+  }
+  syncNativeTheme(preferences.get().theme)
   network.setProxy(preferences.get().networkProxy)
   const updates = new AppUpdates(network.fetch, () => preferences.get().networkProxy, app.isPackaged ? app.getVersion() : packageVersion, state => {
     if (window && !window.isDestroyed()) window.webContents.send('app:updates-state', state)
@@ -119,7 +127,17 @@ app.whenReady().then(() => {
   ipcMain.handle('app:website-launch-continue', (event, id: unknown) => { trusted(event); return websiteLaunch.continue(id) })
   oclr.setAutoRefresh(preferences.get().autoRefreshOclr)
   let secureStorageAvailable = false, settingsGeneration = 0
-  const settingsSnapshot = () => ({ preferences: preferences.get(), locale: resolveLocale(preferences.get().language, app.getPreferredSystemLanguages()), version: app.getVersion(), platform: process.platform, secureStorageAvailable })
+  const settingsSnapshot = () => {
+    const current = preferences.get()
+    return {
+      preferences: current,
+      locale: resolveLocale(current.language, app.getPreferredSystemLanguages()),
+      theme: resolveTheme(current.theme, nativeTheme.shouldUseDarkColors),
+      version: app.getVersion(),
+      platform: process.platform,
+      secureStorageAvailable
+    }
+  }
   const roomNotifications = {
     ready: { preference: 'notifyPlayersReady', en: 'All players are ready', 'zh-Hans': '所有玩家已准备就绪', 'zh-Hant': '所有玩家已準備就緒' },
     started: { preference: 'notifyMatchStarted', en: 'The match has started', 'zh-Hans': '比赛已开始', 'zh-Hant': '比賽已開始' },
@@ -136,6 +154,7 @@ app.whenReady().then(() => {
     } catch { /* A notification failure must not interrupt IRC processing. */ }
   })
   let lastLocale = settingsSnapshot().locale
+  let lastTheme = settingsSnapshot().theme
   function refreshSystemLocale() {
     const settings = settingsSnapshot()
     if (settings.locale === lastLocale) return
@@ -143,6 +162,15 @@ app.whenReady().then(() => {
     background?.setLocale(settings.locale)
     window?.webContents.send('app:settings-state', settings)
   }
+  function refreshSystemTheme() {
+    const settings = settingsSnapshot()
+    if (settings.theme === lastTheme) return
+    lastTheme = settings.theme
+    if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground[settings.theme])
+    window?.webContents.send('app:settings-state', settings)
+  }
+  nativeTheme.on('updated', refreshSystemTheme)
+  app.on('before-quit', () => nativeTheme.removeListener('updated', refreshSystemTheme))
   ipcMain.handle('app:settings', event => { trusted(event); return settingsSnapshot() })
   ipcMain.handle('app:settings-update', async (event, input: unknown) => {
     trusted(event)
@@ -152,12 +180,14 @@ app.whenReady().then(() => {
       if (value.restoreIrcLogin && !previous && !(await store.status()).available) return { ok: false, error: '系統安全儲存不可用，無法啟用自動登入。' }
       if (generation !== settingsGeneration) return { ok: false, error: '設定已變更，請重試。' }
       preferences.set(value)
+      syncNativeTheme(value.theme)
       network.setProxy(value.networkProxy)
       oclr.setAutoRefresh(value.autoRefreshOclr)
       if (value.restoreIrcLogin && !previous) autoSaveGeneration = loginGeneration
       if (previous && !value.restoreIrcLogin) { loginGeneration++; pendingSave = null; persistedLoginGeneration = null }
       const settings = settingsSnapshot()
       lastLocale = settings.locale
+      lastTheme = settings.theme
       background?.setLocale(settings.locale)
       window?.webContents.send('app:settings-state', settings)
       if (value.restoreIrcLogin && !previous && !(await saveCurrentLogin())) return { ok: false, error: credentialError ?? '無法保存設定，請重試。' }
@@ -366,7 +396,7 @@ app.whenReady().then(() => {
   })
   function create() {
     window = new BrowserWindow({ width: 1180, height: 780, minWidth: 900, minHeight: 640,
-      backgroundColor: '#111116', title: 'OCLR IRC', autoHideMenuBar: true, icon: appIconPath,
+      backgroundColor: windowBackground[settingsSnapshot().theme], title: 'OCLR IRC', autoHideMenuBar: true, icon: appIconPath,
       webPreferences: { preload: join(__dirname, '../preload/index.js'), nodeIntegration: false, contextIsolation: true, sandbox: true } })
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event, url) => { if (devURL ? url !== devURL : !sameLocalPage(url, productionURL)) event.preventDefault() })

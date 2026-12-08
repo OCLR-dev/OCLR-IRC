@@ -4,9 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PreferencesStore } from '../src/main/preferences-store.ts'
-import { DEFAULT_PREFERENCES, preferencesInput, resolveLocale } from '../src/shared/preferences.ts'
+import { DEFAULT_PREFERENCES, preferencesInput, resolveLocale, resolveTheme } from '../src/shared/preferences.ts'
 
-const { chatTimestamp, notifyPlayersReady, notifyMatchStarted, notifyMatchFinished, notifyOnlyInBackground, chatSendShortcut, foldBanchoQueries, networkProxy, ...previousDefaults } = DEFAULT_PREFERENCES
+const { theme, chatTimestamp, notifyPlayersReady, notifyMatchStarted, notifyMatchFinished, notifyOnlyInBackground, chatSendShortcut, foldBanchoQueries, networkProxy, ...previousDefaults } = DEFAULT_PREFERENCES
 const newDefaults = { chatTimestamp, notifyPlayersReady, notifyMatchFinished, notifyOnlyInBackground, chatSendShortcut, foldBanchoQueries }
 
 test('preferences persist across new instances; invalid, corrupt and failed writes preserve safe state', () => {
@@ -17,8 +17,8 @@ test('preferences persist across new instances; invalid, corrupt and failed writ
     const desired = { ...DEFAULT_PREFERENCES, closeToBackground: false, language: 'en' as const, restoreIrcLogin: true, autoRefreshOclr: false, chatFontSize: 24 as const, chatFontFamily: 'serif' as const }
     store.set(desired)
     assert.deepEqual(new PreferencesStore(file).get(), desired)
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { schema: 10, preferences: desired, ircLoginActive: false })
-    for (const bad of [null, [], {}, { ...desired, language: 'fr' }, { ...desired, closeToBackground: 'false' }, { ...desired, restoreIrcLogin: 'true' }, { ...desired, autoRefreshOclr: 'false' }, { ...desired, token: 'not-allowed' }]) {
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { schema: 11, preferences: desired, ircLoginActive: false })
+    for (const bad of [null, [], {}, { ...desired, language: 'fr' }, { ...desired, theme: 'sepia' }, { ...desired, theme: null }, { ...desired, closeToBackground: 'false' }, { ...desired, restoreIrcLogin: 'true' }, { ...desired, autoRefreshOclr: 'false' }, { ...desired, token: 'not-allowed' }]) {
       assert.throws(() => store.set(bad)); assert.deepEqual(store.get(), desired)
     }
     for (const chatFontSize of [8, 13, 24.5, 26, '24', NaN, null]) {
@@ -80,8 +80,8 @@ test('schema 2 migration enables OCLR updates without losing existing login elig
     const restarted = new PreferencesStore(file)
     assert.equal(restarted.get().autoRefreshOclr, false)
     assert.equal(restarted.ircLoginActive, true)
-    assert.equal(JSON.parse(readFileSync(file, 'utf8')).schema, 10)
-    writeFileSync(file, JSON.stringify({ schema: 10, preferences: { ...store.get(), autoRefreshOclr: 'false' }, ircLoginActive: true }))
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).schema, 11)
+    writeFileSync(file, JSON.stringify({ schema: 11, preferences: { ...store.get(), autoRefreshOclr: 'false' }, ircLoginActive: true }))
     assert.deepEqual(new PreferencesStore(file).get(), DEFAULT_PREFERENCES)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
@@ -121,7 +121,7 @@ test('schema 5 supplies notification and timestamp defaults and preserves explic
     const previous = { ...previousDefaults, restoreIrcLogin: true, chatFontSize: 18, chatFontFamily: 'serif' }
     writeFileSync(file, JSON.stringify({ schema: 5, preferences: previous, ircLoginActive: true }))
     const store = new PreferencesStore(file)
-    assert.deepEqual(store.get(), { ...previous, ...newDefaults, networkProxy, notifyMatchStarted })
+    assert.deepEqual(store.get(), { ...previous, ...newDefaults, theme, networkProxy, notifyMatchStarted })
     const choices = { ...store.get(), chatTimestamp: 'minutes', notifyPlayersReady: false, notifyMatchStarted: false, notifyOnlyInBackground: true }
     store.set(choices)
     assert.deepEqual(new PreferencesStore(file).get(), choices)
@@ -139,11 +139,11 @@ test('schema 6 defaults to Enter and folding; both choices persist', () => {
     const previous = { ...previousDefaults, chatTimestamp: 'hidden', notifyPlayersReady: false, notifyMatchFinished: true, notifyOnlyInBackground: true }
     writeFileSync(file, JSON.stringify({ schema: 6, preferences: previous, ircLoginActive: false }))
     const store = new PreferencesStore(file)
-    assert.deepEqual(store.get(), { ...previous, chatSendShortcut: 'enter', foldBanchoQueries: true, networkProxy, notifyMatchStarted })
+    assert.deepEqual(store.get(), { ...previous, theme, chatSendShortcut: 'enter', foldBanchoQueries: true, networkProxy, notifyMatchStarted })
     assert.throws(() => store.set({ ...store.get(), chatSendShortcut: 'alt-enter' }))
     assert.throws(() => store.set({ ...store.get(), foldBanchoQueries: 'false' }))
     store.set({ ...store.get(), chatSendShortcut: 'modifier-enter', foldBanchoQueries: false })
-    assert.deepEqual(new PreferencesStore(file).get(), { ...previous, chatSendShortcut: 'modifier-enter', foldBanchoQueries: false, networkProxy, notifyMatchStarted })
+    assert.deepEqual(new PreferencesStore(file).get(), { ...previous, theme, chatSendShortcut: 'modifier-enter', foldBanchoQueries: false, networkProxy, notifyMatchStarted })
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -153,7 +153,7 @@ test('older profiles without proxy preferences use the system default and keep l
     const previous = { ...previousDefaults, ...newDefaults, restoreIrcLogin: true }
     writeFileSync(file, JSON.stringify({ schema: 7, preferences: previous, ircLoginActive: true }))
     const store = new PreferencesStore(file)
-    assert.deepEqual(store.get(), { ...previous, networkProxy: { mode: 'system' }, notifyMatchStarted })
+    assert.deepEqual(store.get(), { ...previous, theme, networkProxy: { mode: 'system' }, notifyMatchStarted })
     assert.equal(store.ircLoginActive, true)
     store.set({ ...store.get(), networkProxy: { mode: 'socks5', host: '[0:0:0:0:0:0:0:1]', port: 1080 } })
     const expected = { mode: 'socks5', host: '::1', port: 1080 }
@@ -172,7 +172,7 @@ test('older profiles without proxy preferences use the system default and keep l
     if ('host' in copy.networkProxy) copy.networkProxy.host = 'changed.example'
     assert.deepEqual(store.get().networkProxy, expected)
     store.set({ ...store.get(), networkProxy: { mode: 'direct' } })
-    assert.deepEqual(new PreferencesStore(file).get(), { ...previous, networkProxy: { mode: 'direct' }, notifyMatchStarted })
+    assert.deepEqual(new PreferencesStore(file).get(), { ...previous, theme, networkProxy: { mode: 'direct' }, notifyMatchStarted })
     assert.equal(new PreferencesStore(file).ircLoginActive, true)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
@@ -180,12 +180,36 @@ test('older profiles without proxy preferences use the system default and keep l
 test('an upgrade preserves existing direct and custom proxy choices', () => {
   const dir = mkdtempSync(join(tmpdir(), 'oclr-proxy-upgrade-')), file = join(dir, 'preferences.json')
   try {
+    const { theme: _theme, ...schema9Defaults } = DEFAULT_PREFERENCES
     for (const networkProxy of [{ mode: 'direct' }, { mode: 'http', host: 'proxy.example', port: 8080 }]) {
-      writeFileSync(file, JSON.stringify({ schema: 9, preferences: { ...DEFAULT_PREFERENCES, networkProxy }, ircLoginActive: false }))
+      writeFileSync(file, JSON.stringify({ schema: 9, preferences: { ...schema9Defaults, networkProxy }, ircLoginActive: false }))
       const store = new PreferencesStore(file)
       assert.deepEqual(store.get().networkProxy, networkProxy)
+      assert.equal(store.get().theme, 'system')
       store.set({ ...store.get(), networkProxy: { mode: 'system' } })
       assert.deepEqual(new PreferencesStore(file).get().networkProxy, { mode: 'system' })
     }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('theme resolution follows system dark/light preference and schema 10 upgrades to system default', () => {
+  assert.equal(resolveTheme('system', true), 'dark')
+  assert.equal(resolveTheme('system', false), 'light')
+  assert.equal(resolveTheme('light', true), 'light')
+  assert.equal(resolveTheme('dark', false), 'dark')
+  const dir = mkdtempSync(join(tmpdir(), 'oclr-theme-upgrade-')), file = join(dir, 'preferences.json')
+  try {
+    const { theme: _theme, ...schema10Preferences } = DEFAULT_PREFERENCES
+    writeFileSync(file, JSON.stringify({ schema: 10, preferences: { ...schema10Preferences, language: 'zh-Hant', restoreIrcLogin: true }, ircLoginActive: true }))
+    const store = new PreferencesStore(file)
+    assert.equal(store.get().theme, 'system')
+    assert.equal(store.get().language, 'zh-Hant')
+    assert.equal(store.ircLoginActive, true)
+    store.set({ ...store.get(), theme: 'light' })
+    const restarted = new PreferencesStore(file)
+    assert.equal(restarted.get().theme, 'light')
+    assert.equal(restarted.ircLoginActive, true)
+    writeFileSync(file, JSON.stringify({ schema: 10, preferences: { ...schema10Preferences, theme: 'light' }, ircLoginActive: false }))
+    assert.deepEqual(new PreferencesStore(file).get(), DEFAULT_PREFERENCES)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

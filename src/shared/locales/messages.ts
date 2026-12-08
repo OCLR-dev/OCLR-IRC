@@ -2867,5 +2867,9 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
   "倒數計時器": { "zh-Hans": "倒计时", "en": "Timers" },
   "房間控制": { "zh-Hans": "房间控制", "en": "Room controls" },
   "整場比賽完成後才能關閉房間。": { "zh-Hans": "整场比赛完成后才能关闭房间。", "en": "Complete the series before closing the room." },
-  "自訂指令": { "zh-Hans": "自定义指令", "en": "Custom commands" }
+  "自訂指令": { "zh-Hans": "自定义指令", "en": "Custom commands" },
+  "主題": { "zh-Hans": "主题", "en": "Theme" },
+  "介面主題": { "zh-Hans": "界面主题", "en": "Interface theme" },
+  "淺色": { "zh-Hans": "浅色", "en": "Light" },
+  "深色": { "zh-Hans": "深色", "en": "Dark" }
 }
