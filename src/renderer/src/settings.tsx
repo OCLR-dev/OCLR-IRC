@@ -4,7 +4,7 @@ import { WorkspaceCheckbox, WorkspaceSelect } from './controls'
 import { tr } from './i18n'
 import { BrandIcon } from './brand'
 import { Icon } from './icons'
-import { CHAT_FONT_FAMILIES, CHAT_FONT_SIZES, CHAT_SEND_SHORTCUTS, CHAT_TIMESTAMPS, modifiedEnterLabel, type AppPreferences, type AppSettings, type LanguagePreference } from '../../shared/preferences'
+import { CHAT_FONT_FAMILIES, CHAT_FONT_SIZES, CHAT_SEND_SHORTCUTS, CHAT_TIMESTAMPS, THEMES, modifiedEnterLabel, type AppPreferences, type AppSettings, type LanguagePreference, type ThemePreference } from '../../shared/preferences'
 import { networkProxyInput, PROXY_MODES, type NetworkProxy } from '../../shared/network-proxy'
 import type { AppUpdateState } from '../../shared/app-updates'
 
@@ -112,6 +112,7 @@ export function SettingsView({ settings, onChange, tab, onTabChange }: { setting
   const [error, setError] = useState('')
   const chatFontLabels = { default: tr('預設字型'), serif: tr('襯線字型'), monospace: tr('等寬字型') }
   const timestampLabels = { hidden: tr('隱藏時間戳'), minutes: tr('時分（HH:mm）'), seconds: tr('時分秒（HH:mm:ss）') }
+  const themeLabels = { system: tr('跟隨系統'), light: tr('淺色'), dark: tr('深色') }
   async function save(patch: Partial<AppPreferences>) {
     if (!window.oclr || busy) return false
     setBusy(true); setError('')
@@ -138,6 +139,17 @@ export function SettingsView({ settings, onChange, tab, onTabChange }: { setting
       <Tabs.Panel id="general">
         <div className="settings-stack">
           <div className="settings-grid-two">
+            <section className="settings-section"><h2>{tr('主題')}</h2>
+              <WorkspaceSelect className="theme-select" label={tr('介面主題')} value={settings.preferences.theme} disabled={busy || !window.oclr} onChange={value => {
+                const theme = THEMES.find(option => option === value)
+                if (theme) void save({ theme: theme as ThemePreference })
+              }} options={THEMES.map(value => ({ value, label: themeLabels[value] }))} />
+            </section>
+            <section className="settings-section"><h2>{tr('語言')}</h2>
+              <WorkspaceSelect className="language-select" label={tr('介面語言')} value={settings.preferences.language} disabled={busy || !window.oclr} onChange={value => void save({ language: value as LanguagePreference })} options={[
+                { value: 'system', label: tr('跟隨系統') }, { value: 'zh-Hans', label: '简体中文' }, { value: 'zh-Hant', label: '繁體中文' }, { value: 'en', label: 'English' }
+              ]} />
+            </section>
             <section className="settings-section"><h2>OCLR</h2>
               <WorkspaceCheckbox name="autoRefreshOclr" selected={settings.preferences.autoRefreshOclr} disabled={busy || !window.oclr} onChange={value => void save({ autoRefreshOclr: value })}>{tr('自動更新 OCLR 網站資料')}</WorkspaceCheckbox>
               <p>{tr('在背景更新場次與裁判面板；關閉後可手動重新整理。')}</p>
@@ -150,10 +162,8 @@ export function SettingsView({ settings, onChange, tab, onTabChange }: { setting
               <WorkspaceCheckbox name="closeToBackground" selected={settings.preferences.closeToBackground} disabled={busy || !window.oclr} onChange={value => void save({ closeToBackground: value })}>{tr('關閉視窗後在背景執行')}</WorkspaceCheckbox>
               <p>{tr('保留連線，可從系統匣、Dock 或工作列重新開啟。')}</p>
             </section>
-            <section className="settings-section"><h2>{tr('語言')}</h2>
-              <WorkspaceSelect className="language-select" label={tr('介面語言')} value={settings.preferences.language} disabled={busy || !window.oclr} onChange={value => void save({ language: value as LanguagePreference })} options={[
-                { value: 'system', label: tr('跟隨系統') }, { value: 'zh-Hans', label: '简体中文' }, { value: 'zh-Hant', label: '繁體中文' }, { value: 'en', label: 'English' }
-              ]} />
+            <section className="settings-section"><h2>BanchoBot</h2>
+              <WorkspaceCheckbox name="foldBanchoQueries" selected={settings.preferences.foldBanchoQueries} disabled={busy || !window.oclr} onChange={value => void save({ foldBanchoQueries: value })}>{tr('摺疊 BanchoBot 查詢回覆')}</WorkspaceCheckbox>
             </section>
           </div>
           <section className="settings-section"><h2>{tr('桌面通知')}</h2>
@@ -164,7 +174,7 @@ export function SettingsView({ settings, onChange, tab, onTabChange }: { setting
               <WorkspaceCheckbox name="notifyOnlyInBackground" selected={settings.preferences.notifyOnlyInBackground} disabled={busy || !window.oclr} onChange={value => void save({ notifyOnlyInBackground: value })}>{tr('僅在背景時通知')}</WorkspaceCheckbox>
             </div>
           </section>
-          <section className="settings-section chat-font-settings">
+          <section className="settings-section chat-font-settings chat-display-grid">
             <div><h2>{tr('聊天字號')}</h2>
               <WorkspaceSelect className="chat-font-size-select" label={tr('聊天字號')} value={String(settings.preferences.chatFontSize)} disabled={busy || !window.oclr} onChange={value => {
                 const chatFontSize = CHAT_FONT_SIZES.find(size => size === Number(value))
@@ -183,9 +193,7 @@ export function SettingsView({ settings, onChange, tab, onTabChange }: { setting
                 if (chatTimestamp !== undefined) void save({ chatTimestamp })
               }} options={CHAT_TIMESTAMPS.map(value => ({ value, label: timestampLabels[value] }))} />
             </div>
-          </section>
-          <div className="settings-grid-two">
-            <section className="settings-section"><h2>{tr('傳送快捷鍵')}</h2>
+            <div><h2>{tr('傳送快捷鍵')}</h2>
               <WorkspaceSelect className="chat-send-shortcut-select" label={tr('傳送快捷鍵')} value={settings.preferences.chatSendShortcut} disabled={busy || !window.oclr} onChange={value => {
                 const chatSendShortcut = CHAT_SEND_SHORTCUTS.find(shortcut => shortcut === value)
                 if (chatSendShortcut !== undefined) void save({ chatSendShortcut })
@@ -193,11 +201,8 @@ export function SettingsView({ settings, onChange, tab, onTabChange }: { setting
                 { value: 'enter', label: 'Enter' },
                 { value: 'modifier-enter', label: modifiedEnterLabel(settings.platform) }
               ]} />
-            </section>
-            <section className="settings-section settings-section-centered"><h2>BanchoBot</h2>
-              <WorkspaceCheckbox name="foldBanchoQueries" selected={settings.preferences.foldBanchoQueries} disabled={busy || !window.oclr} onChange={value => void save({ foldBanchoQueries: value })}>{tr('摺疊 BanchoBot 查詢回覆')}</WorkspaceCheckbox>
-            </section>
-          </div>
+            </div>
+          </section>
         </div>
       </Tabs.Panel>
       <Tabs.Panel id="network">

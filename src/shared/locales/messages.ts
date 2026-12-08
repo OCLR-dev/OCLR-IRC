@@ -2862,5 +2862,9 @@ export const messages: Record<string, { 'zh-Hans': string; en: string }> = {
   "指令進度與介入提示": { "zh-Hans": "指令进度与介入提示", "en": "Command progress and intervention status" },
   "指令圖例": { "zh-Hans": "指令图例", "en": "Legend" },
   "指令顏色圖例": { "zh-Hans": "指令颜色图例", "en": "Command color legend" },
-  "粗左框為送出指令，淺底框為 BanchoBot 回執；紅框或提醒標籤表示需手動核對或介入。": { "zh-Hans": "粗左框为发出指令，浅底框为 BanchoBot 回执；红框或提醒标签表示需手动核对或介入。", "en": "Bold left border marks sent commands; soft box marks BanchoBot receipts; red frame or alert badge signals manual review or intervention." }
+  "粗左框為送出指令，淺底框為 BanchoBot 回執；紅框或提醒標籤表示需手動核對或介入。": { "zh-Hans": "粗左框为发出指令，浅底框为 BanchoBot 回执；红框或提醒标签表示需手动核对或介入。", "en": "Bold left border marks sent commands; soft box marks BanchoBot receipts; red frame or alert badge signals manual review or intervention." },
+  "主題": { "zh-Hans": "主题", "en": "Theme" },
+  "介面主題": { "zh-Hans": "界面主题", "en": "Interface theme" },
+  "淺色": { "zh-Hans": "浅色", "en": "Light" },
+  "深色": { "zh-Hans": "深色", "en": "Dark" }
 }
