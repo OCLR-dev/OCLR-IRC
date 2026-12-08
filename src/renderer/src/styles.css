@@ -197,7 +197,7 @@ main { min-height: 0; overflow: auto; }
 .oclr-session.workbench-banner { margin: 16px 32px 0; padding: 12px 16px; border: 1px solid #39324d; border-radius: 10px; background: #181722; }
 .oclr-session.workbench-banner > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; overflow-wrap: anywhere; }
 .oclr-session.workbench-banner .primary-button { height: 34px; padding-inline: 14px; font-size: 12px; }
-.workbench-connections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.workbench-connections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .workbench-account { min-width: 0; display: flex; flex-direction: column; padding: 18px 20px; border: 1px solid #272734; border-radius: 12px; background: #16161f; transition: border-color .16s; }
 .workbench-account:hover { border-color: #343446; }
 .workbench-account-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -216,14 +216,17 @@ main { min-height: 0; overflow: auto; }
 .workbench-account .connected-panel h3 { min-width: 0; margin: 0; font-size: 17px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; color: #f1effa; }
 .workbench-account .connected-subtitle { font-size: 11px; color: #8c8a9c; }
 .workbench-account .connected-panel .primary-button { margin-left: auto; height: 38px; padding: 0 15px; font-size: 12px; }
-.workbench-connection-details { margin-top: 14px; padding-top: 12px; border-top: 1px solid #232330; font-size: 11px; color: var(--muted); }
-.workbench-connection-details summary { cursor: pointer; width: fit-content; color: #9c98ad; transition: color .15s; }
-.workbench-connection-details summary:hover { color: #d4cde6; }
-.workbench-connection-details .connection-info { margin-top: 10px; padding: 12px 14px; border: 1px solid #262634; border-radius: 8px; background: #12121a; }
-.workbench-connection-details dl { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-top: 0; }
-.workbench-connection-details dl div { margin-bottom: 0; }
-.workbench-connection-details .info-divider { border-top-color: #242432; margin: 12px 0; }
-.workbench-connection-details .text-button { margin-top: 0; height: 30px; }
+.password-label-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.irc-password-help-trigger { width: 20px; height: 20px; flex-shrink: 0; display: inline-grid; place-items: center; padding: 0; border-radius: 50%; border: 1px solid #484060; background: #1e1c2b; color: #c8b8ff; font-size: 11px; font-weight: 700; line-height: 1; transition: background .15s, border-color .15s, color .15s; }
+.irc-password-help-trigger:hover, .irc-password-help-trigger[aria-expanded="true"] { background: #2c2642; border-color: #7c67bd; color: #ece5ff; }
+.irc-password-help-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: min(272px, calc(100vw - 96px)); padding: 12px 14px; border: 1px solid #433a5e; border-radius: 10px; background: #181724; box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55); display: grid; gap: 10px; }
+.irc-help-title { font-size: 12px; font-weight: 620; color: #ece9f6; }
+.irc-help-settings-button.button { width: 100%; height: 34px; min-height: 34px; justify-content: center; gap: 6px; border-radius: 8px; border: 1px solid #4a3f6b; background: #241f36; color: #dcd0ff; font-size: 12px; font-weight: 560; }
+.irc-help-settings-button.button:hover:not(:disabled) { background: #302848; border-color: #7964b8; color: #f4efff; }
+.irc-help-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding-top: 10px; border-top: 1px solid #262535; }
+.irc-help-meta > div { margin: 0; min-width: 0; }
+.irc-help-meta dt { font-size: 10px; color: #8c889c; margin-bottom: 3px; }
+.irc-help-meta dd { font-size: 11px; color: #d8d3e6; }
 .workbench-oclr .oclr-login { margin-top: 16px; }
 .workbench-oclr .oclr-login > .primary-button { margin: 0; height: 38px; }
 .workbench-oclr .oclr-session { padding: 0; margin-top: 16px; border: 0; flex-wrap: wrap; }
@@ -266,7 +269,6 @@ main { min-height: 0; overflow: auto; }
   .workbench-account .connected-panel { margin-top: 12px; gap: 10px; }
   .workbench-account .connected-panel .primary-button { margin-left: 0; }
   .workbench-oclr .oclr-session { margin-top: 12px; }
-  .workbench-connection-details { margin-top: 10px; padding-top: 10px; }
 }
 .oclr-view>.error-message { margin-top: 16px; }
 .oclr-login { max-width: 520px; margin-top: 24px; font-size: 13px; line-height: 1.9; color: #c3bbcd; }
