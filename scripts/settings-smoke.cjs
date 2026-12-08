@@ -67,6 +67,15 @@ async function main() {
   await until(() => BrowserWindow.getAllWindows().length)
   const window = BrowserWindow.getAllWindows()[0]
   window.webContents.setBackgroundThrottling(false)
+  async function capture(rect) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await window.webContents.capturePage(rect) }
+      catch (error) {
+        if (attempt >= 2 || !String(error).includes('UnknownVizError')) throw error
+        window.show(); await delay(200)
+      }
+    }
+  }
   await until(() => !window.webContents.isLoading())
   const js = code => window.webContents.executeJavaScript(code).catch(error => { throw new Error(`Settings evaluation: ${code.slice(0, 240)}; ${error.message}; console: ${errors.join(' | ')}`) })
   await until(() => js('Boolean(document.querySelector(".sidebar-settings button"))'))
@@ -109,7 +118,7 @@ async function main() {
         assert.equal(brand.font, size === 40 ? '21px' : '28px'); assert.equal(brand.density, 2)
         if (size === 80) {
           fs.mkdirSync('artifacts', { recursive: true })
-          fs.writeFileSync('artifacts/liru-brand-wide-synthetic.png', (await window.webContents.capturePage({ x: 0, y: 0, width: 222, height: 140 })).toPNG())
+          fs.writeFileSync('artifacts/liru-brand-wide-synthetic.png', (await capture({ x: 0, y: 0, width: 222, height: 140 })).toPNG())
         }
       }
     } finally { window.webContents.disableDeviceEmulation() }
@@ -161,7 +170,7 @@ async function main() {
     assert.equal(await js('document.documentElement.classList.contains("light") && !document.documentElement.classList.contains("dark")'), true)
     assert.equal(await js('getComputedStyle(document.documentElement).backgroundColor'), 'rgb(245, 244, 250)')
     fs.mkdirSync('artifacts', { recursive: true })
-    fs.writeFileSync('artifacts/settings-light-synthetic.png', (await window.webContents.capturePage()).toPNG())
+    fs.writeFileSync('artifacts/settings-light-synthetic.png', (await capture()).toPNG())
     await chooseTheme('Dark', 'dark', 'dark')
     assert.equal(await js('document.documentElement.classList.contains("dark") && !document.documentElement.classList.contains("light")'), true)
     assert.equal(await js('getComputedStyle(document.documentElement).backgroundColor'), 'rgb(17, 17, 22)')
@@ -215,7 +224,7 @@ async function main() {
     const box = await js('(() => { const r=document.querySelector(".sidebar-settings button").getBoundingClientRect(); return {bottom:r.bottom,right:r.right} })()')
     assert.ok(box.bottom <= 640 && box.right <= 900)
     fs.mkdirSync('artifacts', { recursive: true })
-    fs.writeFileSync('artifacts/settings-compact-synthetic.png', (await window.webContents.capturePage()).toPNG())
+    fs.writeFileSync('artifacts/settings-compact-synthetic.png', (await capture()).toPNG())
     await js('Array.from(document.querySelectorAll("[role=tab]")).find(e=>e.textContent==="About").click()')
     await until(() => js('Boolean(document.querySelector(".about-app"))'))
     await until(() => js('document.querySelector(".about-app img.brand-symbol")?.naturalWidth===256'))
@@ -252,14 +261,14 @@ async function main() {
     assert.equal((await js('window.oclr.settings.openAboutLink("https://untrusted.invalid")')).ok, false)
     assert.equal((await js('window.oclr.settings.update({closeToBackground:"false",language:"en"})')).ok, false)
     assert.equal((await js('window.oclr.settings.snapshot()')).preferences.closeToBackground, false)
-    fs.writeFileSync('artifacts/about-compact-synthetic.png', (await window.webContents.capturePage()).toPNG())
+    fs.writeFileSync('artifacts/about-compact-synthetic.png', (await capture()).toPNG())
     const reloaded = new Promise(resolve => window.webContents.once('did-finish-load', resolve))
     window.webContents.reload(); await reloaded
     await until(() => js('Boolean(document.querySelector(".sidebar-settings button"))'))
     assert.equal(await js('document.documentElement.lang'), 'en')
     await js('window.oclr.login({username:"SyntheticRef",password:"SYNTHETIC_ONLY"})')
     await until(() => js('Boolean(document.querySelector(".referee-workbench .connected-panel"))'))
-    fs.writeFileSync('artifacts/workbench-light-synthetic.png', (await window.webContents.capturePage()).toPNG())
+    fs.writeFileSync('artifacts/workbench-light-synthetic.png', (await capture()).toPNG())
     await js('document.querySelector(".connected-panel .primary-button").click()')
     await until(() => js('Boolean(document.querySelector(".join-room-button"))'))
     assert.equal((await js('window.oclr.join("900000008")')).ok, true)
@@ -287,7 +296,12 @@ async function main() {
     await until(() => js('document.querySelector(".message-area").textContent.includes("已連線 原文")'))
     const conversationFontSize = `(() => {
       const message = [...document.querySelectorAll('.message-row.chat .message-text')].find(e => e.textContent.includes('已連線 原文'))
-      return message && [getComputedStyle(message).fontSize, getComputedStyle(document.querySelector('[name=chat]')).fontSize]
+      if (!message) {
+        const scroller = document.querySelector('[data-virtuoso-scroller]')
+        if (scroller) scroller.scrollTop = scroller.scrollHeight
+        return null
+      }
+      return [getComputedStyle(message).fontSize, getComputedStyle(document.querySelector('[name=chat]')).fontSize]
     })()`
     const waitForChatSize = size => until(() => js(`(${conversationFontSize})?.every(font => font === "${size}px") === true`))
     await waitForChatSize(24)
@@ -314,7 +328,7 @@ async function main() {
     assert.equal((await updateSettings({chatFontFamily: 'Arial'})).ok, false)
     assert.equal((await updateSettings({chatTimestamp: 'invalid'})).ok, false)
     assert.equal((await updateSettings({theme: 'sepia'})).ok, false)
-    fs.writeFileSync('artifacts/chat-light-synthetic.png', (await window.webContents.capturePage()).toPNG())
+    fs.writeFileSync('artifacts/chat-light-synthetic.png', (await capture()).toPNG())
     assert.equal((await updateSettings({language: 'zh-Hans', chatFontSize: 14, chatFontFamily: 'serif', chatTimestamp: 'hidden'})).ok, true)
     await until(() => js('document.documentElement.lang==="zh-Hans"'))
     // The locale and the virtual message list can render in separate frames.
@@ -403,7 +417,7 @@ async function main() {
     assert.equal(state.connection, 'offline')
     const saved = JSON.parse(fs.readFileSync(path.join(profile, 'preferences.json'), 'utf8'))
     assert.deepEqual(saved.preferences, {
-      closeToBackground: false, language: 'en', restoreIrcLogin: false, autoRefreshOclr: false,
+      closeToBackground: false, language: 'en', theme: 'light', restoreIrcLogin: false, autoRefreshOclr: false,
       chatFontSize: 24, chatFontFamily: 'monospace', chatTimestamp: 'minutes', chatSendShortcut: 'modifier-enter', foldBanchoQueries: false,
       notifyPlayersReady: true, notifyMatchStarted: true, notifyMatchFinished: false, notifyOnlyInBackground: true, networkProxy: savedProxy
     })
